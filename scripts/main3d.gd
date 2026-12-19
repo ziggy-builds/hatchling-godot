@@ -1,5 +1,5 @@
 extends Node3D
-## HATCHLING — Godot 3D (v0.5.6). Jurassic-valley rebuild of the 2D M1 slice.
+## HATCHLING — Godot 3D (v0.6.0). Jurassic-valley rebuild of the 2D M1 slice.
 ## v0.5.2 (Cat, second ask: "Increase the button sizes"): decisively
 ## bigger touch cluster — BITE ~124px, unique attacks ~96px,
 ## SPRINT/EAT ~88px, joystick base ~160px on Cat's phone; cluster
@@ -78,6 +78,17 @@ var player_bleed_dps := 0.0
 var latch_target: Dictionary = {} # compy latch: wild dino being ridden
 var latch_t := 0.0
 var last_sound_hook := "" # v0.5.1 sound-ready hook (no audio yet)
+# v0.6.0 combat feel: hitstop, shake, damage direction, input buffer,
+# pooled impact puffs. All cheap, capped, phone-safe.
+var hitstop_t := 0.0
+var shake_amt := 0.0
+var dmg_dir_t := 0.0 # damage-direction indicator timer
+var dmg_dir_angle := 0.0 # screen-relative angle to the attacker
+var buffered_slot := -1 # attack pressed during recovery, fires when ready
+var buffered_t := 0.0
+var puffs: Array = [] # pooled {node,t,life,vel} impact puffs
+var combat_hits := 0 # debug counters
+var combat_heavy_hits := 0
 var _key_prev := {} # edge-triggered attack keys
 signal attack_sound(hook: String, pos: Vector3)
 var eat_cd := 0.0 # EAT/DRINK repeat gate (hold-repeat + key polling)
@@ -1199,6 +1210,83 @@ func _sound_hook(hook: String, pos: Vector3) -> void:
 	last_sound_hook = hook
 	attack_sound.emit(hook, pos)
 
+## --- v0.6.0 combat feel helpers ---
+func _spawn_puff(pos: Vector3, col: Color, scl: float = 1.0) -> void:
+	var node: MeshInstance3D = null
+	for pf in puffs:
+		if float(pf["t"]) <= 0.0:
+			node = pf["node"]
+			pf["t"] = 0.38
+			pf["life"] = 0.38
+			break
+	if node == null:
+		if puffs.size() >= 14:
+			return # pool cap: perf guard
+		node = MeshInstance3D.new()
+		var sm := SphereMesh.new()
+		sm.radius = 0.5
+		sm.height = 1.0
+		sm.radial_segments = 8
+		sm.rings = 4
+		node.mesh = sm
+		var mat := StandardMaterial3D.new()
+		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		node.material_override = mat
+		add_child(node)
+		puffs.append({"node": node, "t": 0.38, "life": 0.38})
+	node.visible = true
+	node.position = pos + Vector3(0, 0.5, 0)
+	node.scale = Vector3.ONE * 0.5 * scl
+	(node.material_override as StandardMaterial3D).albedo_color = col
+
+func _update_puffs(delta: float) -> void:
+	for pf in puffs:
+		if float(pf["t"]) <= 0.0:
+			continue
+		pf["t"] = float(pf["t"]) - delta
+		var node := pf["node"] as MeshInstance3D
+		var k := clampf(1.0 - float(pf["t"]) / float(pf["life"]), 0.0, 1.0)
+		node.scale = Vector3.ONE * lerpf(0.5, 1.7, k)
+		node.position.y += delta * 0.9
+		var m := node.material_override as StandardMaterial3D
+		var c := m.albedo_color
+		c.a = 0.42 * (1.0 - k)
+		m.albedo_color = c
+		if float(pf["t"]) <= 0.0:
+			node.visible = false
+
+## Landed-hit feedback: flash victim, puff, and on heavy hits a
+## micro hitstop + subtle camera shake (scaled, capped).
+func _combat_feedback(victim_parts: Dictionary, pos: Vector3, dmg: float) -> void:
+	combat_hits += 1
+	if not victim_parts.is_empty():
+		victim_parts["flash_t"] = 0.13
+		DinoModel.set_flash(victim_parts, true)
+	_spawn_puff(pos, Color(0.92, 0.82, 0.62, 0.42), clampf(0.7 + dmg * 0.05, 0.7, 1.8))
+	if dmg >= 12.0:
+		combat_heavy_hits += 1
+		hitstop_t = maxf(hitstop_t, 0.045)
+		shake_amt = minf(shake_amt + 0.10, 0.22)
+
+## Player takes damage: hp, flash, shake, direction indicator, puff.
+func _damage_player(amount: float, from_pos: Vector3) -> void:
+	if amount <= 0.0 or dead_t > 0.0:
+		return
+	hp = maxf(0.0, hp - amount)
+	if not player_parts.is_empty():
+		player_parts["flash_t"] = 0.16
+		DinoModel.set_flash(player_parts, true)
+	shake_amt = minf(shake_amt + clampf(amount * 0.012, 0.05, 0.26), 0.30)
+	var to := Vector2(from_pos.x - player_pos.x, from_pos.z - player_pos.z)
+	if to.length() > 0.05:
+		# Screen-relative: 0 = ahead (camera forward), + = to the right.
+		var fwd := Vector2(-sin(cam_yaw), -cos(cam_yaw))
+		var right := Vector2(cos(cam_yaw), -sin(cam_yaw))
+		dmg_dir_angle = atan2(to.normalized().dot(right), to.normalized().dot(fwd))
+		dmg_dir_t = 0.9
+	_spawn_puff(player_pos, Color(0.95, 0.55, 0.40, 0.42), 1.1)
+
 ## Apply an attack's status effect to a wild dino.
 func _apply_effect_wild(d: Dictionary, atk: Dictionary, dmg_mult: float = 1.0) -> void:
 	var eff := String(atk["effect"])
@@ -1232,7 +1320,9 @@ func _apply_effect_wild(d: Dictionary, atk: Dictionary, dmg_mult: float = 1.0) -
 func _hit_wild(d: Dictionary, atk: Dictionary, dmg_mult: float) -> bool:
 	var tst: Dictionary = Species.get_species(d["species"])
 	var dmg := float(atk["damage"]) * dmg_mult
-	d["hp"] = float(d["hp"]) - Species.damage_taken(d["species"], dmg)
+	var dealt := Species.damage_taken(d["species"], dmg)
+	d["hp"] = float(d["hp"]) - dealt
+	_combat_feedback(d["parts"], d["pos"], dealt)
 	var away := Vector3(d["pos"].x - player_pos.x, 0, d["pos"].z - player_pos.z)
 	away = away.normalized() if away.length() > 0.01 else Vector3(-sin(player_yaw), 0, -cos(player_yaw))
 	# Knockback: table m/s, mass-scaled so a trike barely budges and a
@@ -1272,6 +1362,11 @@ func try_attack(slot: int) -> bool:
 	slot = clampi(slot, 0, 2)
 	var atk := attack_def(slot)
 	if float(attack_cds[slot]) > 0.0 or attack_lock_t > 0.0:
+		# v0.6.0 input buffer: a press landing just before recovery ends
+		# queues and fires the moment the kit is ready (no eaten inputs).
+		if float(attack_cds[slot]) <= 0.20 and attack_lock_t <= 0.20:
+			buffered_slot = slot
+			buffered_t = 0.25
 		return false # cooldown/lockout: spam refused, cd does not reset
 	if stamina < float(atk["stamina"]):
 		_show_toast("Too tired for %s!" % String(atk["label"]))
@@ -1318,6 +1413,24 @@ func try_attack(slot: int) -> bool:
 		_show_toast("STOMP!" if hits == 0 else "STOMP hit %d!" % hits)
 		return true
 	# Single-target: bite / kick / charge / gore / pounce / slash.
+	# v0.6.0 soft facing assist: if nothing is in the strict arc, snap
+	# yaw partway toward the nearest dino in a wider cone so attacks
+	# connect the way the player meant them.
+	if _attack_target(atk).is_empty() and float(atk["arc_dot"]) > -0.9:
+		var facing := Vector2(-sin(player_yaw), -cos(player_yaw))
+		var snap: Dictionary = {}
+		var snap_d := float(atk["range"]) + float(P()["radius"]) + 2.5
+		for d in wild:
+			var to := Vector2(d["pos"].x - player_pos.x, d["pos"].z - player_pos.z)
+			var dist := to.length()
+			if dist > 0.05 and dist < snap_d \
+					and facing.dot(to.normalized()) > float(atk["arc_dot"]) - 0.45:
+				snap_d = dist
+				snap = d
+		if not snap.is_empty():
+			var want_yaw := atan2(-(snap["pos"].x - player_pos.x),
+				-(snap["pos"].z - player_pos.z))
+			player_yaw += clampf(wrapf(want_yaw - player_yaw, -PI, PI), -0.65, 0.65)
 	var best := _attack_target(atk)
 	# Dash/leap motion toward target (or facing on a whiff): charge and
 	# pounces close distance even when they miss, so they double as
@@ -1510,7 +1623,7 @@ func debug_state() -> Dictionary:
 		"started": started, "player_pos": player_pos, "hp": hp, "hunger": hunger,
 		"thirst": thirst, "growth": growth, "stage": stage_name(),
 		"wild_total": wild.size(), "counts": counts, "ferns": ferns.size(),
-		"day": day, "day_t": day_t, "version": "0.5.6",
+		"day": day, "day_t": day_t, "version": "0.6.0",
 		"player_species": player_species, "selected_species": selected_species,
 		"diet": P()["diet"], "meats": meats.size(),
 		"hp_max": hp_max(), "hunger_cap": hunger_cap(), "thirst_cap": thirst_cap(),
@@ -1522,6 +1635,57 @@ func debug_state() -> Dictionary:
 		"sprint_held": overlay.sprint_held if overlay != null else false,
 		"joy_vec": overlay.joy_vec if overlay != null else Vector2.ZERO,
 	}
+
+## Verification v0.6.0: blend weights, hitstop/flash/shake/buffer hooks.
+func debug_combat_checks() -> Dictionary:
+	var r := {}
+	# Blend weights across the speed range: sum to 1, idle->walk->run.
+	var w0 := DinoModel.blend_weights(0.0)
+	var w2 := DinoModel.blend_weights(2.0)
+	var w6 := DinoModel.blend_weights(6.0)
+	r["blend_idle_at_rest"] = float(w0["idle"])
+	r["blend_walk_mid"] = float(w2["walk"])
+	r["blend_run_fast"] = float(w6["run"])
+	r["blend_sums_ok"] = true
+	for w in [w0, w2, w6]:
+		if absf(float(w["idle"]) + float(w["walk"]) + float(w["run"]) - 1.0) > 0.001:
+			r["blend_sums_ok"] = false
+	# Heavy feedback sets hitstop + shake + flash on the victim.
+	hitstop_t = 0.0
+	shake_amt = 0.0
+	var victim: Dictionary = wild[0]["parts"] if not wild.is_empty() else {}
+	_combat_feedback(victim, player_pos, 20.0)
+	r["hitstop_set"] = hitstop_t > 0.0
+	r["shake_set"] = shake_amt > 0.0
+	r["flash_set"] = float(victim.get("flash_t", 0.0)) > 0.0
+	r["puffs_active"] = puffs.size() > 0
+	hitstop_t = 0.0
+	shake_amt = 0.0
+	# Player damage sets direction indicator + flash.
+	var hp_before := hp
+	_damage_player(5.0, player_pos + Vector3(5, 0, 0))
+	r["dmg_dir_set"] = dmg_dir_t > 0.0
+	r["player_hp_dropped"] = hp < hp_before
+	hp = hp_before
+	dmg_dir_t = 0.0
+	# Input buffer: press during late lockout queues, then fires.
+	attack_cds = [0.0, 0.0, 0.0]
+	attack_lock_t = 0.10
+	buffered_slot = -1
+	var refused := not try_attack(0)
+	r["buffer_queued"] = refused and buffered_slot == 0
+	attack_lock_t = 0.0
+	_update_player(0.016)
+	r["buffer_fired"] = buffered_slot == -1 and float(attack_cds[0]) > 0.0
+	attack_cds = [0.0, 0.0, 0.0]
+	attack_lock_t = 0.0
+	attack_t = 0.0
+	r["sane"] = bool(r["blend_sums_ok"]) and float(w0["idle"]) > 0.95 \
+		and float(w2["walk"]) > 0.5 and float(w6["run"]) > 0.9 \
+		and bool(r["hitstop_set"]) and bool(r["shake_set"]) \
+		and bool(r["flash_set"]) and bool(r["dmg_dir_set"]) \
+		and bool(r["buffer_queued"]) and bool(r["buffer_fired"])
+	return r
 
 ## Verification: control directions + tree grounding, as numbers.
 func debug_checks() -> Dictionary:
@@ -2402,6 +2566,13 @@ func debug_movement_checks() -> Dictionary:
 # ---------------------------------------------------------------- main loop
 func _process(delta: float) -> void:
 	delta = minf(delta, 0.05) # hitch cap: no physics explosions on frame spikes
+	# v0.6.0 hitstop: brief slow-mo on heavy landed hits.
+	if hitstop_t > 0.0:
+		hitstop_t = maxf(0.0, hitstop_t - delta)
+		delta *= 0.12
+	shake_amt = maxf(0.0, shake_amt - delta * 1.4)
+	dmg_dir_t = maxf(0.0, dmg_dir_t - delta)
+	_update_puffs(delta)
 	time_alive += delta
 	if toast_t > 0.0:
 		toast_t -= delta
@@ -2457,6 +2628,23 @@ func _update_player(delta: float) -> void:
 	bite_cd = float(attack_cds[0])
 	attack_t = maxf(0.0, attack_t - delta)
 	attack_lock_t = maxf(0.0, attack_lock_t - delta)
+	# v0.6.0: hit-flash decay, buffered attack, recovery cancel window
+	# (sprinting out of the last part of an attack recovers faster).
+	if not player_parts.is_empty() and float(player_parts.get("flash_t", 0.0)) > 0.0:
+		player_parts["flash_t"] = float(player_parts["flash_t"]) - delta
+		if float(player_parts["flash_t"]) <= 0.0:
+			DinoModel.set_flash(player_parts, false)
+	if buffered_slot >= 0:
+		buffered_t -= delta
+		if buffered_t <= 0.0:
+			buffered_slot = -1
+		elif attack_lock_t <= 0.0 and float(attack_cds[buffered_slot]) <= 0.0:
+			var bs := buffered_slot
+			buffered_slot = -1
+			try_attack(bs)
+	if attack_t > 0.0 and attack_t < 0.28 and overlay != null \
+			and bool(overlay.sprint_held):
+		attack_t = maxf(0.0, attack_t - delta * 2.0) # cancel window
 	attack_motion_t = maxf(0.0, attack_motion_t - delta)
 	eat_cd = maxf(0.0, eat_cd - delta)
 	# Player status effects (wild kit: raptor slash bleed, pounce pin,
@@ -2762,6 +2950,10 @@ func _update_wild(delta: float) -> void:
 		d["stun_t"] = maxf(0.0, float(d["stun_t"]) - delta)
 		d["startle_t"] = maxf(0.0, float(d["startle_t"]) - delta)
 		d["slow_t"] = maxf(0.0, float(d["slow_t"]) - delta)
+		if float(d["parts"].get("flash_t", 0.0)) > 0.0:
+			d["parts"]["flash_t"] = float(d["parts"]["flash_t"]) - delta
+			if float(d["parts"]["flash_t"]) <= 0.0:
+				DinoModel.set_flash(d["parts"], false)
 		if float(d["slow_t"]) <= 0.0:
 			d["slow_mult"] = 1.0
 		# DoT effects: bleed + compy latch tick through armour lightly
@@ -2816,7 +3008,7 @@ func _update_wild(delta: float) -> void:
 					o["flee_t"] = 4.0
 					o["hunt_t"] = -8.0
 			if player_species == "raptor" and started and dead_t <= 0.0 and dist_player < float(stomp["range"]):
-				hp = maxf(0.0, hp - Species.damage_taken("raptor", float(stomp["damage"])))
+				_damage_player(Species.damage_taken("raptor", float(stomp["damage"])), pos)
 				player_vel += Vector3(player_pos.x - pos.x, 0, player_pos.z - pos.z).normalized() * float(stomp["knockback"])
 				_apply_effect_player(stomp)
 				_show_toast("The Triceratops stomped you!")
@@ -2856,7 +3048,7 @@ func _update_wild(delta: float) -> void:
 				and dead_t <= 0.0 and dist_player < 4.6 and float(d["atk_cd"]) <= 0.0:
 			d["atk_cd"] = float(hst["attack_cd"])
 			var gore_p := _wild_use_attack(d, 1)
-			hp = maxf(0.0, hp - Species.damage_taken("raptor", float(gore_p["damage"])))
+			_damage_player(Species.damage_taken("raptor", float(gore_p["damage"])), pos)
 			player_vel += Vector3(player_pos.x - pos.x, 0, player_pos.z - pos.z).normalized() * float(gore_p["knockback"])
 			_apply_effect_player(gore_p)
 			_show_toast("The Triceratops gored you!")
@@ -2966,6 +3158,13 @@ func _update_raptor(d: Dictionary, delta: float, night: bool, dist_player: float
 				lead += Vector3(-sin(player_yaw), 0, -cos(player_yaw)) * player_speed_now * 0.35
 			var to_p := Vector2(lead.x - pos.x, lead.z - pos.z)
 			desired = Vector3(to_p.normalized().x, 0, to_p.normalized().y)
+			# v0.6.0 spacing/circling: bite on cooldown at mid range ->
+			# strafe-orbit the prey instead of face-tanking, then re-engage.
+			if prey_d > 3.2 and prey_d < 8.5 and float(d["bite_cd"]) > 0.35 \
+					and float(d["atk1_cd"]) > 0.0:
+				var orbit_dir := 1.0 if int(float(d["phase"]) * 10.0) % 2 == 0 else -1.0
+				var tang := Vector2(-desired.z, desired.x) * orbit_dir
+				desired = (desired * 0.45 + Vector3(tang.x, 0, tang.y) * 0.9).normalized()
 			speed = Species.sprint_top("raptor", float(d["scale"])) * (1.06 if night else 1.0)
 			if float(d["stamina"]) <= 1.0:
 				speed = float(rst["top_speed"]) * float(d["scale"])
@@ -2981,7 +3180,7 @@ func _update_raptor(d: Dictionary, delta: float, night: bool, dist_player: float
 					# Lands if the player doesn't change line: damage
 					# scaled by how close the leap starts (fairness).
 					var land := clampf(1.15 - prey_d / 10.5 * 0.5, 0.55, 1.0)
-					hp = maxf(0.0, hp - Species.damage_taken(player_species, float(pounce["damage"]) * land))
+					_damage_player(Species.damage_taken(player_species, float(pounce["damage"]) * land), pos)
 					_apply_effect_player(pounce)
 				else:
 					_kill_prey(prey_pos)
@@ -2990,7 +3189,7 @@ func _update_raptor(d: Dictionary, delta: float, night: bool, dist_player: float
 			elif prey_d < 2.8 and float(d["atk2_cd"]) <= 0.0 and prey_is_player \
 					and float(d["stamina"]) >= float(Species.attack("raptor", 2)["stamina"]):
 				var slash := _wild_use_attack(d, 2)
-				hp = maxf(0.0, hp - Species.damage_taken(player_species, float(slash["damage"])))
+				_damage_player(Species.damage_taken(player_species, float(slash["damage"])), pos)
 				_apply_effect_player(slash)
 				_show_toast("A raptor slashed you — you're bleeding!")
 			elif prey_d < 2.6 and float(d["bite_cd"]) <= 0.0:
@@ -2999,7 +3198,7 @@ func _update_raptor(d: Dictionary, delta: float, night: bool, dist_player: float
 				d["anim_override_t"] = 0.85
 				_sound_hook("raptor_bite", pos)
 				if prey_is_player:
-					hp = maxf(0.0, hp - Species.damage_taken(player_species, float(rst["damage"])))
+					_damage_player(Species.damage_taken(player_species, float(rst["damage"])), pos)
 					var kb := Vector3(player_pos.x - pos.x, 0, player_pos.z - pos.z).normalized()
 					player_vel += kb * float(rst["damage"]) * 0.06 # light predator, small shove
 					_show_toast("A raptor bit you! Run!")
@@ -3258,5 +3457,10 @@ func _update_camera(delta: float) -> void:
 	# Subtle sprint FOV kick
 	var target_fov := float(cp["base_fov"]) + 5.0 * sprint_amt
 	cam.fov = lerpf(cam.fov, target_fov, damp_k(4.0, delta)) if delta > 0.0 else target_fov
+	# v0.6.0 impact shake: small, decays fast, scaled by hit size.
+	if shake_amt > 0.001:
+		cam.position += Vector3(
+			sin(time_alive * 71.0), sin(time_alive * 83.0 + 1.7),
+			cos(time_alive * 67.0)) * shake_amt * 0.35
 	cam.look_at(cam_focus_smooth, Vector3.UP)
 

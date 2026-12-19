@@ -48,7 +48,7 @@ extends Control
 var game: Node = null
 const Species := preload("res://scripts/species.gd")
 const MOUSE_ID := -100
-const VERSION := "v0.5.6"
+const VERSION := "v0.6.0"
 var touches: Dictionary = {} # pointer id -> {role:String, pos:Vector2, origin:Vector2}
 var joy_active := false
 var joy_id := -1
@@ -550,6 +550,15 @@ func _draw() -> void:
 		HORIZONTAL_ALIGNMENT_LEFT, -1, int(L["clock_font"]), Color(1, 1, 1, 0.92))
 	draw_string(font, L["trait_pos"], String(game.P()["trait"]),
 		HORIZONTAL_ALIGNMENT_LEFT, -1, int(L["trait_font"]), Color(0.85, 0.92, 0.80, 0.85))
+	# v0.6.0 damage-direction indicator: red arc segment pointing
+	# toward the attacker, fading over ~0.9s.
+	if float(game.dmg_dir_t) > 0.0:
+		var centre := vp * 0.5
+		var rad := minf(vp.x, vp.y) * 0.30
+		var a0 := -PI / 2.0 + float(game.dmg_dir_angle)
+		var alpha := clampf(float(game.dmg_dir_t) / 0.9, 0.0, 1.0) * 0.85
+		draw_arc(centre, rad, a0 - 0.45, a0 + 0.45, 24,
+			Color(0.95, 0.25, 0.18, alpha), 10.0, true)
 	if game.sense_warning != "":
 		_center_text(vp.x * 0.5, float(L["banner_y"]), game.sense_warning, 20, Color(1.0, 0.72, 0.45, 0.97), minf(600.0, vp.x * 0.62))
 	if game.toast != "":

@@ -44,9 +44,14 @@ static func build(species: String, tint_variation: bool = false) -> Dictionary:
 		parts["clips"] = {}
 		parts["current"] = ""
 		parts["acc"] = 0.0
+		parts["blend"] = {"idle": 1.0, "walk": 0.0, "run": 0.0}
+		parts["blend_speed"] = 0.0
+		parts["meshes"] = []
+		parts["flash_t"] = 0.0
 		parts["procedural"] = true
 		return parts
 	var root := Node3D.new()
+	var meshes: Array = []
 	var inner: Node3D = SCENES[species].instantiate()
 	inner.rotation.y = PI # pack faces +Z; game convention is -Z
 	root.add_child(inner)
@@ -62,6 +67,7 @@ static func build(species: String, tint_variation: bool = false) -> Dictionary:
 			var mi := n as MeshInstance3D
 			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 			_tint(mi, species, tint_variation)
+			meshes.append(mi)
 	var clips := {}
 	if ap != null:
 		# Manual advance: lets us throttle far-away dinos for phone perf.
@@ -83,6 +89,9 @@ static func build(species: String, tint_variation: bool = false) -> Dictionary:
 		"root": root, "body": inner, "species": species,
 		"base_scale": float(BASE_SCALE[species]), "anim": ap,
 		"clips": clips, "current": "", "acc": 0.0, "procedural": false,
+		# v0.6.0: locomotion blend state + hit-flash meshes.
+		"blend": {"idle": 1.0, "walk": 0.0, "run": 0.0},
+		"blend_speed": 0.0, "meshes": meshes, "flash_t": 0.0,
 	}
 
 ## Species base tint (v0.3.7): pack materials read pale blue-grey under
@@ -120,27 +129,56 @@ static func _tint(mi: MeshInstance3D, species: String, variation: bool) -> void:
 			dup.roughness = maxf(dup.roughness, 0.75)
 			mi.set_surface_override_material(i, dup)
 
-## Drive animation from locomotion state. force_clip ("attack"/"death")
-## overrides locomotion while non-empty. dist = distance to player for LOD.
+## Drive animation from locomotion state (v0.6.0 blend pass).
+## BlendSpace-style weights idle/walk/run from smoothed speed; the
+## dominant clip only changes when its weight beats the current clip's
+## by a hysteresis margin, crossfading 0.28s — no clip popping at the
+## walk/run threshold. force_clip ("attack"/"death") overrides while
+## non-empty. dist = distance to player for LOD.
+static func blend_weights(speed: float) -> Dictionary:
+	var run_w := smoothstep(2.8, 4.6, speed)
+	var idle_w := clampf(1.0 - speed / 0.9, 0.0, 1.0) * (1.0 - run_w)
+	var walk_w := clampf(1.0 - idle_w - run_w, 0.0, 1.0)
+	var total := maxf(idle_w + walk_w + run_w, 0.0001)
+	return {"idle": idle_w / total, "walk": walk_w / total, "run": run_w / total}
+
 static func update_anim(parts: Dictionary, speed: float, delta: float,
 		dist: float = 0.0, force_clip: String = "") -> void:
 	var ap: AnimationPlayer = parts.get("anim")
 	if ap == null:
 		return # procedural fallback: main drives DinoFactory.animate instead
 	var species: String = parts["species"]
+	# Smoothed speed so blend weights glide instead of jittering.
+	var bs := lerpf(float(parts.get("blend_speed", 0.0)), speed,
+		1.0 - exp(-8.0 * maxf(delta, 0.0)))
+	parts["blend_speed"] = bs
+	var weights := blend_weights(bs)
+	parts["blend"] = weights
 	var want := "idle"
 	var rate := 1.0
 	if force_clip != "":
 		want = force_clip
-	elif speed > RUN_THRESHOLD:
-		want = "run"
-		rate = clampf(speed / float(RUN_REF[species]), 0.65, 1.55)
-	elif speed > 0.35:
-		want = "walk"
-		rate = clampf(speed / float(WALK_REF[species]), 0.6, 1.7)
+		# Anticipation/strike/recovery read: attack clip plays a touch
+		# fast so the strike lands inside the 0.55s override window.
+		rate = 1.18 if force_clip == "attack" else 1.0
+	else:
+		var cur := String(parts["current"])
+		var best := "idle"
+		for k in ["idle", "walk", "run"]:
+			if float(weights[k]) > float(weights[best]):
+				best = k
+		# Hysteresis: keep current locomotion clip unless beaten clearly.
+		want = best
+		if cur in ["idle", "walk", "run"] and cur != best \
+				and float(weights[best]) < float(weights[cur]) + 0.14:
+			want = cur
+		rate = clampf(
+			float(weights["walk"]) * bs / float(WALK_REF[species])
+			+ float(weights["run"]) * bs / float(RUN_REF[species])
+			+ float(weights["idle"]) * 1.0, 0.55, 1.65)
 	var clips: Dictionary = parts["clips"]
 	if clips.has(want) and String(parts["current"]) != want:
-		ap.play(clips[want], 0.2) # 0.2s crossfade
+		ap.play(clips[want], 0.28 if force_clip == "" else 0.12)
 		parts["current"] = want
 	ap.speed_scale = rate
 	# LOD: far dinos advance animation at ~8Hz instead of every frame.
@@ -151,3 +189,20 @@ static func update_anim(parts: Dictionary, speed: float, delta: float,
 			parts["acc"] = 0.0
 	else:
 		ap.advance(delta)
+
+## Hit flash (v0.6.0): brief warm emission on every surface material.
+## Materials are already per-model duplicates from _tint, so flashing
+## one dino never flashes the herd.
+static func set_flash(parts: Dictionary, on: bool) -> void:
+	for mi in parts.get("meshes", []):
+		var mesh_i := mi as MeshInstance3D
+		if mesh_i == null or mesh_i.mesh == null:
+			continue
+		for i in mesh_i.mesh.get_surface_count():
+			var m := mesh_i.get_surface_override_material(i)
+			if m is StandardMaterial3D:
+				var sm := m as StandardMaterial3D
+				sm.emission_enabled = on
+				if on:
+					sm.emission = Color(0.85, 0.25, 0.12)
+					sm.emission_energy_multiplier = 0.85

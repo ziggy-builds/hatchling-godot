@@ -50,6 +50,20 @@ pure-GDScript approach of godot-mobile-terrain-editor (Stefan Lacio,
 MIT, https://github.com/stfnlacio/godot-mobile-terrain-editor); the
 shader and height function here are original to this project.
 
+## Combat/animation approach (v0.6.0)
+
+No third-party combat/animation code or assets are shipped. Candidates
+were evaluated on GitHub: LimboAI (limbonaut, MIT,
+https://github.com/limbonaut/limboai) is a compiled GDExtension —
+web-export risk on phone; Beehave (bitbrain, MIT,
+https://github.com/bitbrain/beehave) and godot-state-charts (derkork,
+MIT, https://github.com/derkork/godot-state-charts) are pure GDScript
+but scene-node-centric, a poor fit for data-driven dinos; Phantom
+Camera (ramokz, MIT, https://github.com/ramokz/phantom-camera) solves
+a camera problem already hand-tuned here. The shipped blend-weight /
+hysteresis / hitstop / buffering design follows the standard
+BlendSpace + game-feel patterns those projects use; code is original.
+
 ## Everything else
 
 World, terrain, vegetation, code and audio-free systems are original

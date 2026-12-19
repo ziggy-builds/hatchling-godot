@@ -11,9 +11,22 @@ watch the tree line — wild raptors hunt at dusk, trike herds defend their own,
 compys zigzag away, and your own kind (herd/flock/pack) stays close.
 4-minute day/night cycle with dawn gold, dusk orange, and moonlit nights.
 
-Version: v0.5.6
+Version: v0.6.0
 
 ## Changelog
+- v0.6.0 (2026-12-19, Cat: "Use github to optimize combat and
+  animations"): GitHub candidates evaluated — LimboAI (MIT but compiled
+  GDExtension, web risk), Beehave (MIT GDScript behaviour trees, heavier
+  than needed), Phantom Camera (MIT, camera already hand-tuned),
+  godot-state-charts (MIT, scene-node model doesn't fit data-driven
+  dinos). No third-party code ships; patterns implemented originally:
+  BlendSpace-style idle/walk/run blend weights with hysteresis +
+  0.28s crossfades (no clip popping), attack clip rate synced to the
+  strike window, hitstop micro-freeze on heavy hits, hit flash,
+  pooled impact puffs, scaled camera shake, damage-direction arc,
+  soft facing assist, input buffering, sprint cancel window, raptor
+  spacing/circling while bite cools down. debug_combat_checks asserts
+  blend weights + feel hooks; full MCP suite green.
 - v0.5.6 (2026-12-19, Cat: "Use github to fix the compy model to fit the
   other 3"): GitHub searched thoroughly — no rigged compy/small-theropod
   with clear CC0/MIT/CC-BY licence exists there. Adopted Polyfork
