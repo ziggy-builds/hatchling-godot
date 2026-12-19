@@ -17,12 +17,13 @@ const proj = process.env.HOME + '/workspace/godot/hatchling-godot';
 async function call(name, args) {
   const r = await send('tools/call', { name, arguments: args });
   const text = r.result?.content?.map(c => c.text ?? '').join('') ?? JSON.stringify(r.error ?? r);
-  console.log('\n=== ' + name + ' isError=' + (r.result?.isError ?? false) + ' ===\n' + text.slice(0, 1200));
+  console.log('\n=== ' + name + ' isError=' + (r.result?.isError ?? false) + ' ===\n' + text.slice(0, 2600));
   return text;
 }
 await call('get_project_info', { projectPath: proj });
 await call('validate_script', { projectPath: proj, scriptPath: 'scripts/main3d.gd' });
 await call('validate_script', { projectPath: proj, scriptPath: 'scripts/overlay3d.gd' });
+await call('validate_script', { projectPath: proj, scriptPath: 'scripts/dino_model.gd' });
 await call('run_project', { projectPath: proj, headless: true, waitForBridge: true });
 await sleep(1500);
 await call('game_eval', { code: 'var s = get_tree().current_scene\ns.start_game()\nreturn s.debug_state()' });
@@ -39,6 +40,7 @@ await sleep(1500);
 await call('game_eval', { code: 'var s = get_tree().current_scene\nvar sp = s.player_speed_now\ns.overlay.joy_vec = Vector2.ZERO\nreturn {"speed_after_1p5s_full_tilt": sp, "player_vel": s.player_vel, "pos": s.player_pos}' });
 await sleep(1200);
 await call('game_eval', { code: 'var s = get_tree().current_scene\nreturn {"speed_after_release_1p2s": s.player_speed_now, "checks": s.debug_checks(), "move": s.debug_movement_checks()}' });
+await call('game_eval', { code: 'var s = get_tree().current_scene\nreturn s.debug_dino_checks()' });
 await call('get_debug_output', {});
 await call('stop_project', {});
 clearTimeout(timeout); server.kill(); process.exit(0);

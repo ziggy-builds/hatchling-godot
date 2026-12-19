@@ -8,9 +8,18 @@ You are a young Parasaurolophus in a misty valley: eat ferns to grow through 4 s
 Utahraptors hunt at dusk. Triceratops herds graze and flee; Compsognathus zigzag away.
 4-minute day/night cycle with dawn gold, dusk orange, and moonlit nights.
 
-Version: v0.2.4
+Version: v0.3.0
 
 ## Changelog
+- v0.3.0 (2026-12-19, Cat picked from recommendations): Quaternius
+  "Animated LowPoly Dinosaurs" (CC0, see CREDITS.md) — Para/Trike/Raptor
+  are now rigged GLB models with skeletal idle/walk/run/attack/death clips,
+  0.2s crossfades, playback speed scaled to ground speed (no foot-slide),
+  per-individual tint variation, far-animation LOD (>120m advances ~8Hz).
+  Compy has no pack equivalent: keeps procedural model; dino_factory.gd
+  retained as fallback. Jump clip unused. MCP-verified: 18 animated models,
+  all 6 clips per species, forced transitions idle/walk/run/attack/death
+  read back correct, raptor attack override ok, zero errors.
 - v0.2.4 (2026-12-19, Cat: "Optimize movement mechanics"): real velocity
   model — accel/decel curves (hatchling full speed ~0.20s, sprint stop
   ~5.0m), turn-rate caps (6.0 rad/s slow → 2.7 sprint), analog joystick
@@ -57,8 +66,10 @@ Version: v0.2.4
 ## Architecture
 - `scripts/main3d.gd` — world generation (procedural heightmap valley, lake, river,
   instanced jungle), player, wild AI state machines, day/night, camera
+- `scripts/dino_model.gd` — Quaternius CC0 rigged models (assets/dinos/*.glb)
+  + animation state wiring / speed scaling / far LOD
 - `scripts/dino_factory.gd` — original procedural dinosaur models from primitives
-  (Para crest, Trike frill/horns, raptor stripes + sickle claw) with code gait animation
+  (compy in-game; Para/Trike/Raptor kept as fallback) with code gait animation
 - `scripts/overlay3d.gd` — HUD, minimap, touch joystick/buttons, title screen
 - `scenes/main.tscn` — minimal root; everything else built in code
 - `verify_mcp.mjs` — repeatable MCP verification (validate, run headless, live-state asserts)
@@ -69,8 +80,8 @@ Instancing: ~300 trees (+canopy layers), 46 palms, 200 ferns, 1600 grass tufts, 
 via MultiMesh. Wild dinosaurs: 32 (12 trike / 15 compy / 5 raptor).
 
 ## Honest limits
-- Stylized-realism, not photoreal: original procedural models + fog/lighting/materials.
-  No external assets.
+- Stylized-realism, not photoreal: low-poly CC0 dinosaur models (CREDITS.md)
+  + procedural world/fog/lighting.
 - Built and verified headless (logic + live state via MCP). Visuals, joystick feel,
   raptor fairness, and phone-web performance are unproven until played on device.
 - Web export is ~32MB across 9 files (engine wasm dominates), needs HTTP serving.

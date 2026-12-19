@@ -1,0 +1,130 @@
+extends RefCounted
+## Quaternius "Animated LowPoly Dinosaurs" (CC0) model wrapper. See CREDITS.md.
+## Para/Trike/Raptor use the rigged GLB models with skeletal animation;
+## Compsognathus has no pack equivalent and keeps the procedural model
+## from dino_factory.gd (kept in repo as fallback for all species).
+##
+## Pack models face +Z and are authored huge (Para ~10.3m bone length,
+## Trike ~16m, Raptor ~10.9m); BASE_SCALE normalises them to game size
+## (adult Para ~4.6m, Trike ~4.8m, Raptor ~3.4m) and the inner node is
+## yawed PI so they face -Z like the procedural models / movement math.
+
+const DinoFactory := preload("res://scripts/dino_factory.gd")
+
+const SCENES := {
+	"para": preload("res://assets/dinos/parasaurolophus.glb"),
+	"trike": preload("res://assets/dinos/triceratops.glb"),
+	"raptor": preload("res://assets/dinos/velociraptor.glb"),
+}
+const BASE_SCALE := {"para": 0.45, "trike": 0.30, "raptor": 0.31}
+const CLIP_NAMES := {
+	"para": "Parasaurolophus", "trike": "Triceratops", "raptor": "Velociraptor",
+}
+# Reference ground speeds (m/s at scale 1.0) the authored clips read right at;
+# playback speed = actual / reference, clamped, to avoid foot-sliding.
+const WALK_REF := {"para": 2.2, "trike": 1.8, "raptor": 2.0}
+const RUN_REF := {"para": 7.0, "trike": 7.0, "raptor": 8.5}
+const RUN_THRESHOLD := 3.6 # m/s: above this, run clip instead of walk
+const FAR_ANIM_DIST := 120.0 # beyond this, animation advances at ~8Hz
+
+static var _rng := RandomNumberGenerator.new()
+
+## Returns parts Dictionary compatible with main3d placement:
+## {root, body, species, base_scale, anim (AnimationPlayer|null),
+##  clips {idle/walk/run/attack/death/jump -> clip name}, current, acc}
+static func build(species: String, tint_variation: bool = false) -> Dictionary:
+	if not SCENES.has(species):
+		var parts := DinoFactory.build(species)
+		parts["species"] = species
+		parts["base_scale"] = 1.0
+		parts["anim"] = null
+		parts["clips"] = {}
+		parts["current"] = ""
+		parts["acc"] = 0.0
+		parts["procedural"] = true
+		return parts
+	var root := Node3D.new()
+	var inner: Node3D = SCENES[species].instantiate()
+	inner.rotation.y = PI # pack faces +Z; game convention is -Z
+	root.add_child(inner)
+	var ap: AnimationPlayer = null
+	var stack: Array = [inner]
+	while not stack.is_empty():
+		var n: Node = stack.pop_back()
+		for c in n.get_children():
+			stack.append(c)
+		if n is AnimationPlayer:
+			ap = n
+		elif n is MeshInstance3D:
+			var mi := n as MeshInstance3D
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+			if tint_variation:
+				_tint(mi)
+	var clips := {}
+	if ap != null:
+		# Manual advance: lets us throttle far-away dinos for phone perf.
+		ap.callback_mode_process = AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL
+		var prefix: String = CLIP_NAMES[species]
+		for key in ["Idle", "Walk", "Run", "Attack", "Death", "Jump"]:
+			for clip in ap.get_animation_list():
+				if clip.ends_with(prefix + "_" + key):
+					clips[key.to_lower()] = clip
+					if key in ["Idle", "Walk", "Run"]:
+						ap.get_animation(clip).loop_mode = Animation.LOOP_LINEAR
+	return {
+		"root": root, "body": inner, "species": species,
+		"base_scale": float(BASE_SCALE[species]), "anim": ap,
+		"clips": clips, "current": "", "acc": 0.0, "procedural": false,
+	}
+
+## Per-individual colour variation: duplicate surface materials and shift
+## albedo slightly. 17 wild models x 3-4 surfaces; negligible cost.
+static func _tint(mi: MeshInstance3D) -> void:
+	if _rng.seed == 0:
+		_rng.seed = 20261219
+	var warm := _rng.randf_range(-0.06, 0.08)
+	var bright := _rng.randf_range(0.88, 1.10)
+	for i in mi.mesh.get_surface_count():
+		var m := mi.get_surface_override_material(i)
+		if m == null:
+			m = mi.mesh.surface_get_material(i)
+		if m is StandardMaterial3D:
+			var dup := (m as StandardMaterial3D).duplicate() as StandardMaterial3D
+			var c := dup.albedo_color
+			dup.albedo_color = Color(
+				clampf((c.r + warm) * bright, 0.0, 1.0),
+				clampf(c.g * bright, 0.0, 1.0),
+				clampf((c.b - warm * 0.6) * bright, 0.0, 1.0), c.a)
+			mi.set_surface_override_material(i, dup)
+
+## Drive animation from locomotion state. force_clip ("attack"/"death")
+## overrides locomotion while non-empty. dist = distance to player for LOD.
+static func update_anim(parts: Dictionary, speed: float, delta: float,
+		dist: float = 0.0, force_clip: String = "") -> void:
+	var ap: AnimationPlayer = parts.get("anim")
+	if ap == null:
+		return # procedural compy: main drives DinoFactory.animate instead
+	var species: String = parts["species"]
+	var want := "idle"
+	var rate := 1.0
+	if force_clip != "":
+		want = force_clip
+	elif speed > RUN_THRESHOLD:
+		want = "run"
+		rate = clampf(speed / float(RUN_REF[species]), 0.65, 1.55)
+	elif speed > 0.35:
+		want = "walk"
+		rate = clampf(speed / float(WALK_REF[species]), 0.6, 1.7)
+	var clips: Dictionary = parts["clips"]
+	if clips.has(want) and String(parts["current"]) != want:
+		ap.play(clips[want], 0.2) # 0.2s crossfade
+		parts["current"] = want
+	ap.speed_scale = rate
+	# LOD: far dinos advance animation at ~8Hz instead of every frame.
+	if dist > FAR_ANIM_DIST:
+		parts["acc"] = float(parts["acc"]) + delta
+		if float(parts["acc"]) >= 0.12:
+			ap.advance(float(parts["acc"]))
+			parts["acc"] = 0.0
+	else:
+		ap.advance(delta)

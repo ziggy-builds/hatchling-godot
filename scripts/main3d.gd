@@ -1,9 +1,11 @@
 extends Node3D
-## HATCHLING — Godot 3D (v0.2.4). Jurassic-valley rebuild of the 2D M1 slice.
+## HATCHLING — Godot 3D (v0.3.0). Jurassic-valley rebuild of the 2D M1 slice.
 ## Same scope: grow through 4 stages, eat/drink, trike herd + compy prey +
-## raptor hunters, day/night. Original procedural models/materials only.
+## raptor hunters, day/night. Para/Trike/Raptor: Quaternius CC0 rigged
+## models (see CREDITS.md); compy procedural; factory kept as fallback.
 
 const DinoFactory := preload("res://scripts/dino_factory.gd")
+const DinoModel := preload("res://scripts/dino_model.gd")
 
 const WORLD_R := 195.0
 const LAKE_C := Vector3(-18, 0, -105)
@@ -492,7 +494,7 @@ func _build_mountains() -> void:
 
 # ---------------------------------------------------------------- creatures
 func _spawn_player() -> void:
-	player_parts = DinoFactory.build("para")
+	player_parts = DinoModel.build("para")
 	add_child(player_parts["root"])
 	player_pos.y = height_at(player_pos.x, player_pos.z)
 	player_y_smooth = player_pos.y
@@ -502,7 +504,7 @@ func _place(parts: Dictionary, pos: Vector3, yaw: float, scl: float) -> void:
 	var root: Node3D = parts["root"]
 	root.position = pos
 	root.rotation.y = yaw
-	root.scale = Vector3.ONE * scl
+	root.scale = Vector3.ONE * scl * float(parts.get("base_scale", 1.0))
 
 func _spawn_wild() -> void:
 	# Triceratops: two herds
@@ -517,13 +519,14 @@ func _spawn_wild() -> void:
 
 func _add_wild(species: String, pos: Vector3, scl: float) -> void:
 	pos.y = height_at(pos.x, pos.z)
-	var parts := DinoFactory.build(species)
+	var parts := DinoModel.build(species, species != "compy")
 	add_child(parts["root"])
 	var d := {
 		"species": species, "parts": parts, "pos": pos, "yaw": rng.randf() * TAU,
 		"scale": scl, "state": "graze", "state_t": rng.randf_range(1, 4),
 		"target": pos, "phase": rng.randf() * TAU, "speed_now": 0.0,
 		"hp": 60.0, "hunt_t": 0.0, "bite_cd": 0.0, "graze": 0.0, "prey": null, "vel": Vector3.ZERO,
+		"anim_override": "", "anim_override_t": 0.0,
 	}
 	wild.append(d)
 	_place(parts, pos, d["yaw"], scl)
@@ -608,7 +611,7 @@ func debug_state() -> Dictionary:
 		"started": started, "player_pos": player_pos, "hp": hp, "hunger": hunger,
 		"thirst": thirst, "growth": growth, "stage": stage_name(),
 		"wild_total": wild.size(), "counts": counts, "ferns": ferns.size(),
-		"day": day, "day_t": day_t, "version": "0.2.4",
+		"day": day, "day_t": day_t, "version": "0.3.0",
 	}
 
 ## Verification: control directions + tree grounding, as numbers.
@@ -650,6 +653,45 @@ func debug_checks() -> Dictionary:
 		"worst_trunk_gap_m": worst, "fog_density": env.environment.fog_density,
 		"ambient_energy": env.environment.ambient_light_energy,
 		"cam_dist": cam_dist, "stage_scale": STAGE_SCALE[stage_idx()]}
+
+## Verification: Quaternius model/animation wiring (v0.3.0).
+func debug_dino_checks() -> Dictionary:
+	var by_species := {}
+	var animated := 0
+	var all_parts: Array = [player_parts]
+	for d in wild:
+		all_parts.append(d["parts"])
+	for parts in all_parts:
+		var sp: String = parts["species"]
+		if not by_species.has(sp):
+			by_species[sp] = {"count": 0, "clips": (parts["clips"] as Dictionary).keys(),
+				"base_scale": parts["base_scale"], "procedural": parts["procedural"]}
+		by_species[sp]["count"] = int(by_species[sp]["count"]) + 1
+		if parts.get("anim") != null:
+			animated += 1
+	# Force state transitions on the player model and read back clip state.
+	var transitions := {}
+	for pair in [[0.0, "", "idle"], [2.0, "", "walk"], [8.0, "", "run"],
+			[0.0, "attack", "attack"], [0.0, "death", "death"]]:
+		DinoModel.update_anim(player_parts, float(pair[0]), 0.016, 0.0, String(pair[1]))
+		transitions[pair[2]] = {"current": player_parts["current"],
+			"playing": (player_parts["anim"] as AnimationPlayer).current_animation,
+			"speed_scale": (player_parts["anim"] as AnimationPlayer).speed_scale}
+	DinoModel.update_anim(player_parts, 0.0, 0.016, 0.0) # back to idle
+	# Raptor attack override wiring
+	var raptor_ok := false
+	for d in wild:
+		if d["species"] == "raptor":
+			d["anim_override"] = "attack"
+			d["anim_override_t"] = 0.85
+			DinoModel.update_anim(d["parts"], 0.0, 0.016, 0.0, String(d["anim_override"]))
+			raptor_ok = String(d["parts"]["current"]) == "attack"
+			d["anim_override"] = ""
+			d["anim_override_t"] = 0.0
+			break
+	return {"by_species": by_species, "animated_models": animated,
+		"total_models": all_parts.size(), "transitions": transitions,
+		"raptor_attack_ok": raptor_ok}
 
 ## Verification: movement numbers as assertions (v0.2.4).
 func debug_movement_checks() -> Dictionary:
@@ -732,6 +774,9 @@ func _update_player(delta: float) -> void:
 	if dead_t > 0.0:
 		dead_t -= delta
 		player_vel = Vector3.ZERO
+		player_speed_now = 0.0
+		_place(player_parts, player_pos, player_yaw, STAGE_SCALE[stage_idx()])
+		DinoModel.update_anim(player_parts, 0.0, delta, 0.0, "death")
 		if dead_t <= 0.0:
 			_respawn()
 		return
@@ -816,7 +861,7 @@ func _update_player(delta: float) -> void:
 	player_pos.y = player_y_smooth
 	graze_amt = maxf(0.0, graze_amt - delta * 0.8)
 	_place(player_parts, player_pos, player_yaw, stage_s)
-	DinoFactory.animate(player_parts, player_phase, clampf(player_speed_now / 9.0, 0.0, 1.0), graze_amt, time_alive, player_lean, player_pitch)
+	DinoModel.update_anim(player_parts, player_speed_now, delta, 0.0)
 	if _near_water(player_pos):
 		prompt = "Tap DRINK"
 	elif _nearest_fern_dist() < 4.6:
@@ -965,6 +1010,8 @@ func _update_raptor(d: Dictionary, delta: float, night: bool, dist_player: float
 			speed = 9.6 if night else 8.9
 			if prey_d < 2.6 and float(d["bite_cd"]) <= 0.0:
 				d["bite_cd"] = 1.1
+				d["anim_override"] = "attack"
+				d["anim_override_t"] = 0.85
 				if prey_is_player:
 					hp = maxf(0.0, hp - 9.0)
 					_show_toast("A raptor bit you! Run!")
@@ -1044,8 +1091,16 @@ func _move_dino(d: Dictionary, desired: Vector3, speed: float, graze_target: flo
 	d["graze"] = lerpf(float(d["graze"]), graze_target, damp_k(3.0, delta))
 	_place(d["parts"], pos, float(d["yaw"]), float(d["scale"]))
 	var lean := clampf(wrapf(atan2(-vel.x, -vel.z) - float(d["yaw"]), -PI, PI) * 0.12, -0.12, 0.12) if spd > 0.4 else 0.0
-	DinoFactory.animate(d["parts"], float(d["phase"]), clampf(spd / 9.0, 0.0, 1.0),
-		float(d["graze"]), time_alive + float(d["phase"]), lean, 0.0)
+	if float(d["anim_override_t"]) > 0.0:
+		d["anim_override_t"] = float(d["anim_override_t"]) - delta
+		if float(d["anim_override_t"]) <= 0.0:
+			d["anim_override"] = ""
+	if d["parts"].get("anim") != null:
+		var dist_p := Vector2(player_pos.x - pos.x, player_pos.z - pos.z).length()
+		DinoModel.update_anim(d["parts"], spd, delta, dist_p, String(d["anim_override"]))
+	else: # procedural compy keeps code gait
+		DinoFactory.animate(d["parts"], float(d["phase"]), clampf(spd / 9.0, 0.0, 1.0),
+			float(d["graze"]), time_alive + float(d["phase"]), lean, 0.0)
 
 func _update_sun() -> void:
 	# day_t 0.25 sunrise, 0.5 noon, 0.75 sunset
