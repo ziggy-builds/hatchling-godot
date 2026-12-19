@@ -97,6 +97,10 @@ func _input(event: InputEvent) -> void:
 			game.orbit_camera(mm.position - orbit_last)
 			orbit_last = mm.position
 
+func _center_text(center_x: float, y: float, text: String, font_size: int, color: Color, width: float = 400.0) -> void:
+	draw_string(ThemeDB.fallback_font, Vector2(center_x - width / 2.0, y), text,
+		HORIZONTAL_ALIGNMENT_CENTER, width, font_size, color)
+
 func _bar(rect: Rect2, frac: float, color: Color, label: String) -> void:
 	draw_rect(rect, Color(0, 0, 0, 0.45))
 	var f := clampf(frac, 0.0, 1.0)
@@ -111,10 +115,8 @@ func _draw() -> void:
 	var font := ThemeDB.fallback_font
 	if not game.started:
 		draw_rect(Rect2(Vector2.ZERO, vp), Color(0.04, 0.10, 0.07, 0.55))
-		draw_string(font, Vector2(vp.x * 0.5, vp.y * 0.30), "HATCHLING",
-			HORIZONTAL_ALIGNMENT_CENTER, vp.x, 64, Color(0.95, 0.85, 0.55))
-		draw_string(font, Vector2(vp.x * 0.5, vp.y * 0.30 + 44), "Godot 3D  ·  Jurassic Valley",
-			HORIZONTAL_ALIGNMENT_CENTER, vp.x, 24, Color(0.85, 0.92, 0.80))
+		_center_text(vp.x * 0.5, vp.y * 0.30, "HATCHLING", 64, Color(0.95, 0.85, 0.55), vp.x)
+		_center_text(vp.x * 0.5, vp.y * 0.30 + 44, "Godot 3D  ·  Jurassic Valley", 24, Color(0.85, 0.92, 0.80), vp.x)
 		var lines := [
 			"Hatch. Grow. Survive.",
 			"",
@@ -127,16 +129,13 @@ func _draw() -> void:
 		]
 		var y := vp.y * 0.42
 		for line in lines:
-			draw_string(font, Vector2(vp.x * 0.5, y), line,
-				HORIZONTAL_ALIGNMENT_CENTER, vp.x, 19, Color(0.92, 0.95, 0.88))
+			_center_text(vp.x * 0.5, y, line, 19, Color(0.92, 0.95, 0.88), vp.x)
 			y += 27
 		btn_play = Rect2(vp.x * 0.5 - 110, vp.y * 0.72, 220, 62)
 		draw_rect(btn_play, Color(0.16, 0.42, 0.20, 0.95))
 		draw_rect(btn_play, Color(0.95, 0.85, 0.55), false, 3.0)
-		draw_string(font, btn_play.position + Vector2(110, 41), "PLAY",
-			HORIZONTAL_ALIGNMENT_CENTER, 220, 30, Color.WHITE)
-		draw_string(font, Vector2(vp.x * 0.5, vp.y - 26), "HATCHLING Godot 3D v0.2.0",
-			HORIZONTAL_ALIGNMENT_CENTER, vp.x, 15, Color(1, 1, 1, 0.6))
+		_center_text(btn_play.position.x + 110, btn_play.position.y + 41, "PLAY", 30, Color.WHITE, 220)
+		_center_text(vp.x * 0.5, vp.y - 26, "HATCHLING Godot 3D v0.2.1", 15, Color(1, 1, 1, 0.6), vp.x)
 		return
 
 	# Stat bars top-left
@@ -150,11 +149,9 @@ func _draw() -> void:
 	draw_string(font, Vector2(14, 166), "Day %d   %s" % [game.day, game.clock_text()],
 		HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Color(1, 1, 1, 0.92))
 	if game.toast != "":
-		draw_string(font, Vector2(vp.x * 0.5, vp.y * 0.20), game.toast,
-			HORIZONTAL_ALIGNMENT_CENTER, vp.x, 22, Color(1, 0.95, 0.75, 0.95))
+		_center_text(vp.x * 0.5, vp.y * 0.20, game.toast, 22, Color(1, 0.95, 0.75, 0.95), vp.x)
 	if game.prompt != "":
-		draw_string(font, Vector2(vp.x * 0.5, vp.y * 0.80), game.prompt,
-			HORIZONTAL_ALIGNMENT_CENTER, vp.x, 20, Color(1, 1, 1, 0.95))
+		_center_text(vp.x * 0.5, vp.y * 0.80, game.prompt, 20, Color(1, 1, 1, 0.95), vp.x)
 
 	# Minimap top-right
 	var mm_r := 52.0
@@ -169,26 +166,29 @@ func _draw() -> void:
 			draw_circle(mm_c + Vector2(d["pos"].x, d["pos"].z) * mm_scale, 3.5, Color(0.95, 0.25, 0.2))
 	draw_circle(mm_c + Vector2(game.player_pos.x, game.player_pos.z) * mm_scale, 4.5, Color(1, 0.95, 0.6))
 
-	# Buttons bottom-right
-	btn_eat = Rect2(vp.x - 118, vp.y - 150, 100, 56)
-	btn_sprint = Rect2(vp.x - 118, vp.y - 228, 100, 56)
-	draw_rect(btn_eat, Color(0.16, 0.42, 0.20, 0.80))
-	draw_rect(btn_eat, Color(1, 1, 1, 0.6), false, 2.0)
-	draw_string(font, btn_eat.position + Vector2(50, 36), game.eat_label(),
-		HORIZONTAL_ALIGNMENT_CENTER, 100, 19, Color.WHITE)
-	draw_rect(btn_sprint, Color(0.55, 0.38, 0.12, 0.80) if not sprint_held else Color(0.85, 0.60, 0.15, 0.95))
-	draw_rect(btn_sprint, Color(1, 1, 1, 0.6), false, 2.0)
-	draw_string(font, btn_sprint.position + Vector2(50, 36), "SPRINT",
-		HORIZONTAL_ALIGNMENT_CENTER, 100, 19, Color.WHITE)
+	# Buttons bottom-right, inset from both edges (safe margin)
+	var btn_w := 112.0
+	var btn_h := 60.0
+	var btn_x := vp.x - btn_w - 20.0
+	btn_eat = Rect2(btn_x, vp.y - btn_h - 96.0, btn_w, btn_h)
+	btn_sprint = Rect2(btn_x, vp.y - btn_h * 2.0 - 112.0, btn_w, btn_h)
+	draw_rect(btn_eat, Color(0.13, 0.38, 0.17, 0.88))
+	draw_rect(btn_eat, Color(1, 1, 1, 0.75), false, 2.0)
+	_center_text(btn_eat.position.x + btn_w / 2.0, btn_eat.position.y + 38, game.eat_label(), 20, Color.WHITE, btn_w)
+	draw_rect(btn_sprint, Color(0.50, 0.34, 0.10, 0.88) if not sprint_held else Color(0.85, 0.60, 0.15, 0.95))
+	draw_rect(btn_sprint, Color(1, 1, 1, 0.75), false, 2.0)
+	_center_text(btn_sprint.position.x + btn_w / 2.0, btn_sprint.position.y + 38, "SPRINT", 20, Color.WHITE, btn_w)
 
 	# Joystick
 	if joy_active:
-		draw_circle(joy_origin, 62, Color(1, 1, 1, 0.14))
-		draw_arc(joy_origin, 62, 0, TAU, 40, Color(1, 1, 1, 0.45), 2.0)
-		draw_circle(joy_origin + joy_vec * 62.0, 26, Color(1, 1, 1, 0.35))
+		draw_circle(joy_origin, 62, Color(0.04, 0.10, 0.06, 0.34))
+		draw_arc(joy_origin, 62, 0, TAU, 40, Color(1, 1, 1, 0.85), 3.0)
+		draw_circle(joy_origin + joy_vec * 62.0, 26, Color(0.10, 0.28, 0.14, 0.75))
+		draw_arc(joy_origin + joy_vec * 62.0, 26, 0, TAU, 32, Color(1, 1, 1, 0.9), 2.0)
 	else:
 		var hint := Vector2(86, vp.y - 110)
-		draw_circle(hint, 52, Color(1, 1, 1, 0.08))
-		draw_arc(hint, 52, 0, TAU, 40, Color(1, 1, 1, 0.25), 2.0)
-	draw_string(font, Vector2(vp.x - 14, vp.y - 14), "v0.2.0",
+		draw_circle(hint, 52, Color(0.04, 0.10, 0.06, 0.26))
+		draw_arc(hint, 52, 0, TAU, 40, Color(1, 1, 1, 0.65), 3.0)
+		draw_circle(hint, 20, Color(0.10, 0.28, 0.14, 0.55))
+	draw_string(font, Vector2(vp.x - 94, vp.y - 14), "v0.2.1",
 		HORIZONTAL_ALIGNMENT_RIGHT, 80, 14, Color(1, 1, 1, 0.55))

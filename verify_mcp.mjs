@@ -31,6 +31,7 @@ await call('game_eval', { code: 'var s = get_tree().current_scene\nreturn s.debu
 await call('game_eval', { code: 'var s = get_tree().current_scene\nreturn s.debug_force_eat()' });
 await call('game_eval', { code: 'var s = get_tree().current_scene\ns.day_t = 0.85\nreturn s.debug_state()' });
 await call('game_eval', { code: 'var s = get_tree().current_scene\ns.debug_force_eat()\ns.debug_force_eat()\nreturn s.debug_state()' });
+await call('game_eval', { code: 'var s = get_tree().current_scene\ns.day_t = 0.5\ns._update_sun()\nreturn s.debug_checks()' });
 await call('get_debug_output', {});
 await call('stop_project', {});
 clearTimeout(timeout); server.kill(); process.exit(0);

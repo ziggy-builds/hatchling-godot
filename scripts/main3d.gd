@@ -1,5 +1,5 @@
 extends Node3D
-## HATCHLING — Godot 3D (v0.2.0). Jurassic-valley rebuild of the 2D M1 slice.
+## HATCHLING — Godot 3D (v0.2.1). Jurassic-valley rebuild of the 2D M1 slice.
 ## Same scope: grow through 4 stages, eat/drink, trike herd + compy prey +
 ## raptor hunters, day/night. Original procedural models/materials only.
 
@@ -10,7 +10,7 @@ const LAKE_C := Vector3(-18, 0, -105)
 const LAKE_R := 52.0
 const WATER_Y := 0.15
 const STAGES := ["Hatchling", "Juvenile", "Adult", "Elder"]
-const STAGE_SCALE := [0.42, 0.68, 1.0, 1.18]
+const STAGE_SCALE := [0.55, 0.80, 1.05, 1.25]
 const GROWTH_PER_STAGE := 100.0
 
 var rng := RandomNumberGenerator.new()
@@ -39,7 +39,7 @@ var dead_t := 0.0
 var cam: Camera3D
 var cam_yaw := 2.6
 var cam_pitch := 0.42
-var cam_dist := 13.0
+var cam_dist := 9.5
 
 # World
 var sun: DirectionalLight3D
@@ -50,6 +50,7 @@ var fern_mm: MultiMesh
 var wild: Array = [] # dino dicts
 var overlay: Control
 var water_mat: StandardMaterial3D
+var tree_debug: Array = [] # {x,z,bottom} trunk bases, for grounding checks
 var time_alive := 0.0
 
 func stage_idx() -> int:
@@ -123,10 +124,10 @@ func _build_environment() -> void:
 	sun.light_energy = 1.25
 	add_child(sun)
 	sky_mat = ProceduralSkyMaterial.new()
-	sky_mat.sky_top_color = Color(0.25, 0.48, 0.78)
-	sky_mat.sky_horizon_color = Color(0.75, 0.85, 0.88)
-	sky_mat.ground_bottom_color = Color(0.16, 0.22, 0.14)
-	sky_mat.ground_horizon_color = Color(0.62, 0.72, 0.66)
+	sky_mat.sky_top_color = Color(0.14, 0.36, 0.72)
+	sky_mat.sky_horizon_color = Color(0.52, 0.70, 0.82)
+	sky_mat.ground_bottom_color = Color(0.10, 0.16, 0.09)
+	sky_mat.ground_horizon_color = Color(0.36, 0.48, 0.40)
 	sky_mat.sun_angle_max = 24.0
 	var sky := Sky.new()
 	sky.sky_material = sky_mat
@@ -134,11 +135,15 @@ func _build_environment() -> void:
 	e.background_mode = Environment.BG_SKY
 	e.sky = sky
 	e.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-	e.ambient_light_energy = 0.75
+	e.ambient_light_energy = 0.52
 	e.fog_enabled = true
-	e.fog_light_color = Color(0.72, 0.82, 0.84)
-	e.fog_density = 0.0038
+	e.fog_light_color = Color(0.55, 0.68, 0.72)
+	e.fog_density = 0.0011
 	e.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+	e.adjustment_enabled = true
+	e.adjustment_brightness = 0.98
+	e.adjustment_contrast = 1.06
+	e.adjustment_saturation = 1.18
 	e.glow_enabled = false
 	env = WorldEnvironment.new()
 	env.environment = e
@@ -146,17 +151,17 @@ func _build_environment() -> void:
 
 func _build_terrain() -> void:
 	var size := 560.0
-	var n := 112
+	var n := 192
 	var verts := PackedVector3Array()
 	var normals := PackedVector3Array()
 	var colors := PackedColorArray()
 	var idx := PackedInt32Array()
-	var grass_a := Color(0.30, 0.48, 0.20)
-	var grass_b := Color(0.45, 0.58, 0.24)
-	var dry := Color(0.62, 0.58, 0.32)
-	var sand := Color(0.76, 0.68, 0.48)
-	var rock := Color(0.42, 0.42, 0.40)
-	var jungle := Color(0.16, 0.36, 0.18)
+	var grass_a := Color(0.15, 0.36, 0.12)
+	var grass_b := Color(0.26, 0.46, 0.16)
+	var dry := Color(0.45, 0.42, 0.20)
+	var sand := Color(0.62, 0.53, 0.34)
+	var rock := Color(0.30, 0.30, 0.28)
+	var jungle := Color(0.08, 0.26, 0.11)
 	for j in n + 1:
 		for i in n + 1:
 			var x := -size / 2.0 + size * float(i) / float(n)
@@ -204,10 +209,10 @@ func _build_terrain() -> void:
 
 func _build_water() -> void:
 	water_mat = StandardMaterial3D.new()
-	water_mat.albedo_color = Color(0.10, 0.38, 0.52, 0.78)
+	water_mat.albedo_color = Color(0.03, 0.30, 0.42, 0.86)
 	water_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	water_mat.roughness = 0.12
-	water_mat.metallic = 0.35
+	water_mat.roughness = 0.18
+	water_mat.metallic = 0.05
 	var lake := MeshInstance3D.new()
 	var cyl := CylinderMesh.new()
 	cyl.top_radius = LAKE_R + 6.0
@@ -229,19 +234,19 @@ func _build_water() -> void:
 	add_child(river)
 	# Mist sheets over the lake and valley floor
 	var mist_mat := StandardMaterial3D.new()
-	mist_mat.albedo_color = Color(0.92, 0.96, 0.97, 0.10)
+	mist_mat.albedo_color = Color(0.82, 0.90, 0.92, 0.045)
 	mist_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	mist_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	mist_mat.no_depth_test = false
-	for i in 7:
+	for i in 4:
 		var mist := MeshInstance3D.new()
 		var p := PlaneMesh.new()
-		p.size = Vector2(rng.randf_range(60, 120), rng.randf_range(26, 50))
+		p.size = Vector2(rng.randf_range(50, 90), rng.randf_range(20, 38))
 		mist.mesh = p
 		mist.material_override = mist_mat
 		var a := rng.randf() * TAU
-		var r := rng.randf_range(10, 130)
-		mist.position = Vector3(cos(a) * r, rng.randf_range(1.6, 3.4), sin(a) * r - 30)
+		var r := rng.randf_range(0, 42)
+		mist.position = Vector3(LAKE_C.x + cos(a) * r, rng.randf_range(1.0, 1.9), LAKE_C.z + sin(a) * r)
 		mist.rotation.y = rng.randf() * TAU
 		mist.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		add_child(mist)
@@ -299,16 +304,23 @@ func _build_vegetation() -> void:
 	var canopy2_t: Array = []
 	for p in tree_pos:
 		var s := rng.randf_range(0.75, 1.65)
+		var sy := s * rng.randf_range(0.9, 1.3)
 		var yaw := rng.randf() * TAU
-		var tb := Basis(Vector3.UP, yaw).scaled(Vector3(s, s * rng.randf_range(0.9, 1.3), s))
-		trunk_t.append(Transform3D(tb, p + Vector3(0, 2.6 * s, 0)))
-		canopy_t.append(Transform3D(tb.scaled(Vector3(1.15, 0.72, 1.15)), p + Vector3(0, 5.6 * s, 0)))
+		var tb := Basis(Vector3.UP, yaw).scaled(Vector3(s, sy, s))
+		# Trunk mesh is 5.2 tall: centre at half its scaled height, sunk 0.35m
+		# into the terrain so the base can never hover (v0.2.0 used 2.6*s while
+		# the Y scale was s*rand(0.9..1.3), floating short-scaled trunks).
+		var trunk_centre_y: float = p.y + 2.6 * sy - 0.35
+		trunk_t.append(Transform3D(tb, Vector3(p.x, trunk_centre_y, p.z)))
+		tree_debug.append({"x": p.x, "z": p.z, "bottom": trunk_centre_y - 2.6 * sy})
+		canopy_t.append(Transform3D(tb.scaled(Vector3(1.15, 0.72, 1.15)),
+			Vector3(p.x, p.y + 5.1 * sy, p.z)))
 		canopy2_t.append(Transform3D(tb.scaled(Vector3(0.72, 0.55, 0.72)),
-			p + Vector3(rng.randf_range(-1.2, 1.2), 7.0 * s, rng.randf_range(-1.2, 1.2))))
+			Vector3(p.x + rng.randf_range(-1.2, 1.2), p.y + 6.5 * sy, p.z + rng.randf_range(-1.2, 1.2))))
 		var g := rng.randf_range(0.0, 1.0)
-		canopy_c.append(Color(0.13 + g * 0.14, 0.34 + g * 0.20, 0.14 + g * 0.08))
+		canopy_c.append(Color(0.06 + g * 0.09, 0.23 + g * 0.16, 0.08 + g * 0.06))
 	var trunk_mat := StandardMaterial3D.new()
-	trunk_mat.albedo_color = Color(0.36, 0.27, 0.19)
+	trunk_mat.albedo_color = Color(0.26, 0.18, 0.11)
 	trunk_mat.roughness = 0.95
 	var canopy_mat := StandardMaterial3D.new()
 	canopy_mat.vertex_color_use_as_albedo = false
@@ -332,11 +344,16 @@ func _build_vegetation() -> void:
 			continue
 		var s := rng.randf_range(0.8, 1.25)
 		var lean := Basis(Vector3(cos(a), 0, sin(a)), rng.randf_range(0.08, 0.22))
-		palm_trunk_t.append(Transform3D(lean.scaled(Vector3(s, s, s)), Vector3(x, h + 2.8 * s, z)))
+		palm_trunk_t.append(Transform3D(lean.scaled(Vector3(s, s, s)), Vector3(x, h + 2.45 * s, z)))
+		tree_debug.append({"x": x, "z": z, "bottom": h + 2.45 * s - 2.6 * s})
 		palm_top_t.append(Transform3D(Basis().scaled(Vector3(s * 1.5, s * 0.34, s * 1.5)),
-			Vector3(x + sin(a) * 0.8, h + 5.9 * s, z - cos(a) * 0.8)))
+			Vector3(x + sin(a) * 0.8, h + 5.5 * s, z - cos(a) * 0.8)))
 	_multimesh(trunk_mesh, trunk_mat, palm_trunk_t)
-	_multimesh(canopy_mesh, canopy_mat, palm_top_t)
+	var palm_c: Array = []
+	for i in palm_top_t.size():
+		var g := rng.randf_range(0.0, 1.0)
+		palm_c.append(Color(0.07 + g * 0.08, 0.26 + g * 0.15, 0.09 + g * 0.05))
+	_multimesh(canopy_mesh, canopy_mat, palm_top_t, palm_c)
 	# --- Ferns (food) ---
 	var fern_mesh := SphereMesh.new()
 	fern_mesh.radius = 0.85
@@ -344,7 +361,7 @@ func _build_vegetation() -> void:
 	fern_mesh.radial_segments = 8
 	fern_mesh.rings = 5
 	var fern_mat := StandardMaterial3D.new()
-	fern_mat.albedo_color = Color(0.20, 0.52, 0.22)
+	fern_mat.albedo_color = Color(0.55, 0.85, 0.55)
 	fern_mat.roughness = 0.9
 	fern_mm = MultiMesh.new()
 	fern_mm.transform_format = MultiMesh.TRANSFORM_3D
@@ -356,7 +373,7 @@ func _build_vegetation() -> void:
 		var p := _scatter_pos(6, 190, 2)
 		ferns.append({"pos": p, "amount": 1.0, "idx": i, "scale": rng.randf_range(0.8, 1.5)})
 		_fern_transform(i)
-		fern_mm.set_instance_color(i, Color(0.16 + rng.randf() * 0.14, 0.46 + rng.randf() * 0.22, 0.18))
+		fern_mm.set_instance_color(i, Color(0.10 + rng.randf() * 0.10, 0.38 + rng.randf() * 0.18, 0.12))
 	var fern_mmi := MultiMeshInstance3D.new()
 	fern_mmi.multimesh = fern_mm
 	fern_mmi.material_override = fern_mat
@@ -369,7 +386,7 @@ func _build_vegetation() -> void:
 	tuft_mesh.height = 0.85
 	tuft_mesh.radial_segments = 5
 	var tuft_mat := StandardMaterial3D.new()
-	tuft_mat.albedo_color = Color(0.34, 0.55, 0.22)
+	tuft_mat.albedo_color = Color(0.20, 0.42, 0.15)
 	tuft_mat.roughness = 0.95
 	var tuft_t: Array = []
 	for i in 1600:
@@ -386,7 +403,7 @@ func _build_vegetation() -> void:
 	rock_mesh.radial_segments = 8
 	rock_mesh.rings = 5
 	var rock_mat := StandardMaterial3D.new()
-	rock_mat.albedo_color = Color(0.46, 0.45, 0.42)
+	rock_mat.albedo_color = Color(0.34, 0.33, 0.30)
 	rock_mat.roughness = 0.98
 	var rock_t: Array = []
 	for i in 90:
@@ -405,7 +422,7 @@ func _fern_transform(i: int) -> void:
 
 func _build_mountains() -> void:
 	var mtn_mat := StandardMaterial3D.new()
-	mtn_mat.albedo_color = Color(0.30, 0.40, 0.34)
+	mtn_mat.albedo_color = Color(0.20, 0.31, 0.26)
 	mtn_mat.roughness = 1.0
 	var snow_mat := StandardMaterial3D.new()
 	snow_mat.albedo_color = Color(0.88, 0.92, 0.95)
@@ -477,8 +494,20 @@ func _add_wild(species: String, pos: Vector3, scl: float) -> void:
 	_place(parts, pos, d["yaw"], scl)
 
 func orbit_camera(delta_px: Vector2) -> void:
-	cam_yaw -= delta_px.x * 0.0052
+	# Drag right -> camera orbits right around the player (back vector
+	# (sin yaw, cos yaw) swings toward +X). v0.2.0 had this inverted.
+	cam_yaw += delta_px.x * 0.0052
 	cam_pitch = clampf(cam_pitch + delta_px.y * 0.004, 0.10, 1.15)
+
+## Joystick/keyboard input -> world movement yaw. Model faces -Z at yaw 0,
+## so facing dir = (-sin yaw, -cos yaw). Camera sits at focus +
+## (sin cam_yaw, cos cam_yaw) * dist, so camera forward (up-screen) is
+## (-sin cam_yaw, -cos cam_yaw) and camera right is (cos cam_yaw, -sin cam_yaw).
+## Input up (0,-1) must give yaw == cam_yaw; input right (1,0) must give
+## cam_yaw - PI/2. Hence the minus sign. v0.2.0 used
+## cam_yaw + atan2(x, -y) + PI, inverting both axes.
+func input_move_yaw(input: Vector2) -> float:
+	return cam_yaw - atan2(input.x, -input.y)
 
 func eat_label() -> String:
 	return "DRINK" if _near_water(player_pos) else "EAT"
@@ -544,8 +573,39 @@ func debug_state() -> Dictionary:
 		"started": started, "player_pos": player_pos, "hp": hp, "hunger": hunger,
 		"thirst": thirst, "growth": growth, "stage": stage_name(),
 		"wild_total": wild.size(), "counts": counts, "ferns": ferns.size(),
-		"day": day, "day_t": day_t, "version": "0.2.0",
+		"day": day, "day_t": day_t, "version": "0.2.1",
 	}
+
+## Verification: control directions + tree grounding, as numbers.
+func debug_checks() -> Dictionary:
+	var fwd := Vector3(-sin(cam_yaw), 0, -cos(cam_yaw))
+	var right := Vector3(cos(cam_yaw), 0, -sin(cam_yaw))
+	var dirs := {}
+	for dir_name in ["up", "down", "left", "right"]:
+		var inp: Vector2 = {"up": Vector2(0, -1), "down": Vector2(0, 1),
+			"left": Vector2(-1, 0), "right": Vector2(1, 0)}[dir_name]
+		var y := input_move_yaw(inp)
+		var dir := Vector3(-sin(y), 0, -cos(y))
+		dirs[dir_name] = {"dot_fwd": dir.dot(fwd), "dot_right": dir.dot(right)}
+	# Orbit: drag right must increase cam_yaw (camera orbits right)
+	var yaw_before := cam_yaw
+	orbit_camera(Vector2(40, 0))
+	var orbit_delta := cam_yaw - yaw_before
+	cam_yaw = yaw_before
+	# Tree grounding: trunk bottom vs analytic terrain height at same XZ.
+	# Expect about -0.35 (sunk); anything > 0 is floating.
+	var worst := -1e9
+	var floating := 0
+	for t in tree_debug:
+		var gap: float = float(t["bottom"]) - height_at(float(t["x"]), float(t["z"]))
+		worst = maxf(worst, gap)
+		if gap > 0.01:
+			floating += 1
+	return {"controls": dirs, "orbit_drag_right_yaw_delta": orbit_delta,
+		"trees_checked": tree_debug.size(), "trees_floating": floating,
+		"worst_trunk_gap_m": worst, "fog_density": env.environment.fog_density,
+		"ambient_energy": env.environment.ambient_light_energy,
+		"cam_dist": cam_dist, "stage_scale": STAGE_SCALE[stage_idx()]}
 
 # ---------------------------------------------------------------- main loop
 func _process(delta: float) -> void:
@@ -598,7 +658,7 @@ func _update_player(delta: float) -> void:
 	var speed := 0.0
 	if input.length() > 0.12:
 		var want := clampf(input.length(), 0.0, 1.0)
-		var move_yaw := cam_yaw + atan2(input.x, -input.y) + PI
+		var move_yaw := input_move_yaw(input)
 		# Face movement direction smoothly (model faces -Z at yaw 0)
 		var target_yaw := move_yaw
 		player_yaw = lerp_angle(player_yaw, target_yaw, clampf(delta * 7.0, 0.0, 1.0))
@@ -836,21 +896,23 @@ func _update_sun() -> void:
 	sun.rotation = Vector3(-maxf(elev, -0.25) * 1.15 - 0.12, azim, 0.35)
 	var day_amt := clampf(elev * 1.6, 0.0, 1.0)
 	var dusk_amt := clampf(1.0 - absf(elev) * 2.6, 0.0, 1.0) * (1.0 if elev > -0.12 else 0.25)
-	sun.light_energy = lerpf(0.22, 1.3, day_amt)
+	sun.light_energy = lerpf(0.18, 1.12, day_amt)
 	sun.light_color = Color(0.55, 0.65, 0.95).lerp(Color(1.0, 0.97, 0.90), day_amt).lerp(Color(1.0, 0.55, 0.28), dusk_amt * 0.75)
-	sky_mat.sky_top_color = Color(0.03, 0.06, 0.16).lerp(Color(0.25, 0.48, 0.78), day_amt).lerp(Color(0.45, 0.30, 0.45), dusk_amt * 0.5)
-	sky_mat.sky_horizon_color = Color(0.10, 0.14, 0.26).lerp(Color(0.75, 0.85, 0.88), day_amt).lerp(Color(0.98, 0.55, 0.30), dusk_amt * 0.8)
+	sky_mat.sky_top_color = Color(0.02, 0.04, 0.12).lerp(Color(0.14, 0.36, 0.72), day_amt).lerp(Color(0.38, 0.24, 0.42), dusk_amt * 0.5)
+	sky_mat.sky_horizon_color = Color(0.07, 0.10, 0.20).lerp(Color(0.52, 0.70, 0.82), day_amt).lerp(Color(0.95, 0.50, 0.26), dusk_amt * 0.8)
 	sky_mat.ground_horizon_color = sky_mat.sky_horizon_color.darkened(0.25)
 	var e := env.environment
-	e.fog_light_color = sky_mat.sky_horizon_color.lerp(Color(0.85, 0.90, 0.88), 0.35)
-	e.fog_density = lerpf(0.0062, 0.0034, day_amt) + dusk_amt * 0.0016
-	e.ambient_light_energy = lerpf(0.34, 0.78, day_amt)
+	e.fog_light_color = sky_mat.sky_horizon_color.lerp(Color(0.62, 0.74, 0.78), 0.20)
+	# v0.2.0 noon fog 0.0034 white-outed the valley at gameplay range;
+	# 0.0011 leaves the floor clear and only hazes the mountain ring.
+	e.fog_density = lerpf(0.0024, 0.0011, day_amt) + dusk_amt * 0.0007
+	e.ambient_light_energy = lerpf(0.30, 0.55, day_amt)
 	if water_mat != null:
-		water_mat.albedo_color = Color(0.04, 0.12, 0.24, 0.82).lerp(Color(0.10, 0.40, 0.54, 0.78), day_amt)
+		water_mat.albedo_color = Color(0.02, 0.08, 0.16, 0.88).lerp(Color(0.03, 0.30, 0.42, 0.86), day_amt)
 
 func _update_camera(delta: float) -> void:
 	var stage_s: float = STAGE_SCALE[stage_idx()]
-	cam_dist = lerpf(cam_dist, 9.0 + stage_s * 6.5, clampf(delta * 2.0, 0.0, 1.0)) if delta > 0.0 else 9.0 + stage_s * 6.5
+	cam_dist = lerpf(cam_dist, 6.5 + stage_s * 5.0, clampf(delta * 2.0, 0.0, 1.0)) if delta > 0.0 else 6.5 + stage_s * 5.0
 	var focus := player_pos + Vector3(0, 1.6 * stage_s + 0.6, 0)
 	if not started:
 		# Slow cinematic orbit on title screen

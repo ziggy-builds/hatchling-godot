@@ -8,7 +8,16 @@ You are a young Parasaurolophus in a misty valley: eat ferns to grow through 4 s
 Utahraptors hunt at dusk. Triceratops herds graze and flee; Compsognathus zigzag away.
 4-minute day/night cycle with dawn gold, dusk orange, and moonlit nights.
 
-Version: v0.2.0
+Version: v0.2.1
+
+## Changelog
+- v0.2.1 (2026-12-19, from Cat's device screenshot): fixed inverted movement
+  (both joystick axes) and orbit direction; trees/palms grounded (trunk base
+  sunk 0.35m, sampled terrain height); fog/exposure rebalanced (noon fog
+  0.0034 → 0.0011, mist sheets faint + lake-only, deeper terrain/canopy/water
+  colours, blue noon sky); SPRINT/EAT buttons inset with centred labels;
+  joystick darkened for bright ground; hatchling larger, camera closer.
+- v0.2.0: 3D Jurassic valley rebuild (2D preserved at tag `m1-2d`).
 
 ## Controls
 - Left thumb: floating joystick (move, camera-relative)

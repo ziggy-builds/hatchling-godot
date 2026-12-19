@@ -56,17 +56,17 @@ static func build(species: String) -> Dictionary:
 	var accent: Color
 	match species:
 		"para":
-			skin = Color(0.45, 0.52, 0.34); belly = Color(0.78, 0.74, 0.55)
-			stripe = Color(0.30, 0.36, 0.22); accent = Color(0.72, 0.45, 0.22)
+			skin = Color(0.30, 0.41, 0.22); belly = Color(0.64, 0.58, 0.40)
+			stripe = Color(0.16, 0.24, 0.12); accent = Color(0.62, 0.33, 0.13)
 		"trike":
-			skin = Color(0.42, 0.44, 0.38); belly = Color(0.66, 0.64, 0.54)
-			stripe = Color(0.28, 0.30, 0.25); accent = Color(0.85, 0.80, 0.68)
+			skin = Color(0.32, 0.35, 0.28); belly = Color(0.54, 0.52, 0.42)
+			stripe = Color(0.18, 0.20, 0.16); accent = Color(0.78, 0.72, 0.58)
 		"compy":
-			skin = Color(0.55, 0.58, 0.30); belly = Color(0.85, 0.82, 0.60)
-			stripe = Color(0.35, 0.38, 0.18); accent = Color(0.80, 0.55, 0.25)
+			skin = Color(0.42, 0.46, 0.20); belly = Color(0.72, 0.68, 0.46)
+			stripe = Color(0.24, 0.28, 0.11); accent = Color(0.72, 0.45, 0.18)
 		_: # raptor
-			skin = Color(0.62, 0.42, 0.26); belly = Color(0.85, 0.72, 0.52)
-			stripe = Color(0.16, 0.12, 0.10); accent = Color(0.90, 0.85, 0.75)
+			skin = Color(0.52, 0.33, 0.18); belly = Color(0.74, 0.60, 0.42)
+			stripe = Color(0.10, 0.07, 0.05); accent = Color(0.84, 0.78, 0.66)
 
 	var m_skin := mat(skin)
 	var m_belly := mat(belly)
