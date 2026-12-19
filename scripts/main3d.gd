@@ -1,5 +1,10 @@
 extends Node3D
-## HATCHLING — Godot 3D (v0.5.1). Jurassic-valley rebuild of the 2D M1 slice.
+## HATCHLING — Godot 3D (v0.5.2). Jurassic-valley rebuild of the 2D M1 slice.
+## v0.5.2 (Cat, second ask: "Increase the button sizes"): decisively
+## bigger touch cluster — BITE ~124px, unique attacks ~96px,
+## SPRINT/EAT ~88px, joystick base ~160px on Cat's phone; cluster
+## geometry reworked for 915x412 / 844x390 / 915x360 / 412x915 with
+## >=12px edge gaps, no HUD collisions (debug_layout_checks).
 ## v0.5.1 (Cat: "Each dinosaur needs the default bite and then 2 attacks
 ## unique to their species with dedicated buttons"): 3-attack kits from
 ## species.gd — Para Bite/Kick/Charge, Trike Bite/Gore/Stomp, Compy
@@ -1504,7 +1509,7 @@ func debug_state() -> Dictionary:
 		"started": started, "player_pos": player_pos, "hp": hp, "hunger": hunger,
 		"thirst": thirst, "growth": growth, "stage": stage_name(),
 		"wild_total": wild.size(), "counts": counts, "ferns": ferns.size(),
-		"day": day, "day_t": day_t, "version": "0.5.1",
+		"day": day, "day_t": day_t, "version": "0.5.2",
 		"player_species": player_species, "selected_species": selected_species,
 		"diet": P()["diet"], "meats": meats.size(),
 		"hp_max": hp_max(), "hunger_cap": hunger_cap(), "thirst_cap": thirst_cap(),
@@ -2009,7 +2014,9 @@ func debug_attack_checks() -> Dictionary:
 				"stun", "knockdown":
 					sane = sane and (float(target["stun_t"]) > 0.0 or float(target["slow_t"]) > 0.0)
 			if float(atk["dash"]) > 0.0:
-				sane = sane and player_vel.length() > 5.0
+				# Dash sets velocity to exactly the dash speed (trike gore
+				# dash = 5.0), so assert reaching it, not exceeding it.
+				sane = sane and player_vel.length() >= float(atk["dash"]) - 0.01
 			if sane_before and not sane:
 				fails.append("%s slot %d" % [id, slot])
 		# Spam + stamina gates: on cooldown refused; broke refused.
@@ -2231,7 +2238,8 @@ func debug_layout_checks() -> Dictionary:
 	get_tree().root.size = Vector2i(915, 412)
 	_update_camera(0.0)
 	var sizes := {"915x412": Vector2(915, 412), "844x390": Vector2(844, 390),
-		"412x915": Vector2(412, 915), "1280x720": Vector2(1280, 720)}
+		"915x360": Vector2(915, 360), "412x915": Vector2(412, 915),
+		"1280x720": Vector2(1280, 720)}
 	var out := {}
 	for key in sizes:
 		var vp: Vector2 = sizes[key]
@@ -2252,8 +2260,9 @@ func debug_layout_checks() -> Dictionary:
 			for bar in lay["bars"]:
 				inside = inside and screen.encloses(bar)
 				clear = clear and not b.intersects(bar)
-		# v0.3.6 cluster: circles must not crowd each other (>=12px clear
-		# gap between edges) and must meet minimum thumb sizes on phones.
+		# v0.5.2 cluster: circles must not crowd each other (>=12px clear
+		# gap between edges) and must meet the bigger minimum thumb sizes
+		# on phones (incl. 915x360 browser-chrome height).
 		var br: float = lay["bite_radius"]
 		var sr: float = lay["btn_radius"]
 		var ar: float = lay["atk_radius"]
@@ -2267,9 +2276,9 @@ func debug_layout_checks() -> Dictionary:
 				gap_min = minf(gap_min, (centres[i] as Vector2).distance_to(centres[j])
 					- float(radii[i]) - float(radii[j]))
 		var phone := vp.x <= 1000.0 and vp.y <= 1000.0
-		var min_sizes_ok := (not phone) or (br * 2.0 >= 92.0 and ar * 2.0 >= 70.0 and sr * 2.0 >= 66.0 \
-			and float(lay["joy_base_radius"]) * 2.0 >= 128.0 and mm_r >= 52.0 \
-			and (lay["bars"][0] as Rect2).size.y >= 24.0)
+		var min_sizes_ok := (not phone) or (br * 2.0 >= 112.0 and ar * 2.0 >= 86.0 and sr * 2.0 >= 80.0 \
+			and float(lay["joy_base_radius"]) * 2.0 >= 145.0 and mm_r >= 52.0 \
+			and (lay["bars"][0] as Rect2).size.y >= 20.0)
 		var toast_clear := true
 		for bar in lay["bars"]:
 			toast_clear = toast_clear and not (lay["toast_rect"] as Rect2).intersects(bar)

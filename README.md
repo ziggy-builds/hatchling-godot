@@ -11,9 +11,22 @@ watch the tree line — wild raptors hunt at dusk, trike herds defend their own,
 compys zigzag away, and your own kind (herd/flock/pack) stays close.
 4-minute day/night cycle with dawn gold, dusk orange, and moonlit nights.
 
-Version: v0.5.1
+Version: v0.5.2
 
 ## Changelog
+- v0.5.2 (2026-12-19, Cat, second ask: "Increase the button sizes"):
+  decisively bigger touch cluster — BITE ~100px -> ~124px diameter,
+  unique attacks ~76px -> ~96px, SPRINT/EAT ~72px -> ~88px, joystick
+  base ~140px -> ~160px (knob/travel scaled too) on Cat's phone
+  (915x412 landscape; portrait same physical sizes, other sizes scale
+  by short edge). Cluster geometry reworked: landscape spreads
+  further left/up, portrait stacks attacks up the right edge with
+  SPRINT/EAT in a left column; >=12px edge gaps, no overlap/clipping/
+  HUD collisions at 915x412 / 844x390 / 915x360 (browser chrome,
+  slimmer stat bars there) / 412x915 / 1280x720, asserted in
+  debug_layout_checks with raised minimum-size thresholds. Labels
+  scaled up with the buttons, semi-transparency kept, hit circles =
+  visual radius + flat 10px. Multi-touch sim + full MCP suite pass.
 - v0.5.1 (2026-12-19, Cat: "Each dinosaur needs the default bite and
   then 2 attacks unique to their species with dedicated buttons"):
   3-attack kits data-driven in species.gd ("attacks" per row):

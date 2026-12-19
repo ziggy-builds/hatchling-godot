@@ -18,6 +18,14 @@ extends Control
 ## asserts rect geometry at 915x412 / 844x390 / 412x915 / 1280x720 without
 ## needing pixels (debug_layout_checks in main3d.gd).
 ##
+## v0.5.2 bigger buttons (Cat, second ask: "Increase the button
+## sizes"): decisively larger cluster — BITE ~124px, unique attacks
+## ~96px, SPRINT/EAT ~88px, joystick base ~160px on Cat's phone
+## (landscape 915x412; portrait same physical sizes). Cluster geometry
+## reworked to fit 915x412 / 844x390 / 915x360 (browser chrome) and
+## 412x915 with >=12px edge gaps and no HUD collisions; labels scaled
+## up with the buttons; hit pad a flat +10px.
+##
 ## v0.5.1 attack kits (Cat: default bite + 2 species-unique attacks,
 ## dedicated buttons): 5-button right cluster — BITE biggest in the
 ## corner, the two unique attacks arced above/left (labels/icons from
@@ -40,7 +48,7 @@ extends Control
 var game: Node = null
 const Species := preload("res://scripts/species.gd")
 const MOUSE_ID := -100
-const VERSION := "v0.5.1"
+const VERSION := "v0.5.2"
 var touches: Dictionary = {} # pointer id -> {role:String, pos:Vector2, origin:Vector2}
 var joy_active := false
 var joy_id := -1
@@ -86,7 +94,9 @@ static func compute_layout(vp: Vector2) -> Dictionary:
 	var ui := clampf(minf(vp.x, vp.y) / 412.0, 0.92, 1.15)
 	# --- Stat bars, top-left (scaled up v0.3.6: readable at arm's length) ---
 	var bar_w := minf(340.0, vp.x * 0.36) if landscape else minf(vp.x * 0.60, 260.0)
-	var bar_h := 24.0 if landscape else 26.0
+	# Short landscape (browser chrome, ~360px usable): slimmer bars so
+	# clock/trait text stays clear of the bigger joystick hint below.
+	var bar_h := (24.0 if vp.y >= 380.0 else 20.0) if landscape else 26.0
 	var bar_gap := 5.0
 	var bars: Array = []
 	for i in 5:
@@ -97,43 +107,44 @@ static func compute_layout(vp: Vector2) -> Dictionary:
 	# --- Minimap, top-right (bigger v0.3.6) ---
 	var mm_r := clampf(vp.y * 0.14, 52.0, 62.0) if landscape else 62.0
 	var mm_c := Vector2(vp.x - mm_r - margin, mm_r + margin)
-	# --- Action cluster (v0.3.6): big round buttons under the right thumb.
-	# BITE in the corner, SPRINT arced above-left, EAT arced left; centre
-	# distances leave >= ~16px of clear gap between circle edges so a
-	# mis-tap lands on nothing (or the nearest button), never a neighbour.
-	# v0.5.1 5-button cluster: BITE biggest in the corner; unique
-	# attacks arced above/upper-left; SPRINT + EAT clear of them with
-	# >=12px edge gaps (asserted in debug_layout_checks). Landscape
-	# spreads left (width to spare); portrait stacks up the right edge
-	# (joystick owns bottom-left, so nothing may drift into it).
-	var bite_r := 50.0 * ui # ~100px diameter on Cat's phone
-	var atk_r := 38.0 * ui # ~76px unique-attack buttons
-	var btn_r := 36.0 * ui # ~72px SPRINT / EAT
+	# --- Action cluster (v0.3.6, 5 buttons v0.5.1, decisively bigger
+	# v0.5.2): BITE in the corner, unique attacks arced above/upper-left,
+	# SPRINT + EAT clear of them; centre distances leave >=12px of clear
+	# gap between circle edges at every asserted size (debug_layout_checks)
+	# so a mis-tap lands on nothing (or the nearest button), never a
+	# neighbour. Landscape spreads further left/up to fit the bigger
+	# circles (orbit keeps the centre); portrait stacks the attacks up
+	# the right edge with SPRINT/EAT in a left column (joystick owns
+	# bottom-left, so nothing may drift into it).
+	var bite_r := 62.0 * ui # ~124px diameter on Cat's phone
+	var atk_r := 48.0 * ui # ~96px unique-attack buttons
+	var btn_r := 44.0 * ui # ~88px SPRINT / EAT
 	var bite_c := Vector2(vp.x - margin - bite_r, vp.y - margin - bite_r)
 	var atk1_c: Vector2
 	var atk2_c: Vector2
 	var sprint_c: Vector2
 	var eat_c: Vector2
 	if landscape:
-		atk1_c = bite_c + Vector2(-8.0, -112.0) * ui
-		atk2_c = bite_c + Vector2(-112.0, -104.0) * ui
-		sprint_c = bite_c + Vector2(-116.0, 0.0) * ui
-		eat_c = bite_c + Vector2(-190.0, -52.0) * ui
+		atk1_c = bite_c + Vector2(-8.0, -126.0) * ui
+		atk2_c = bite_c + Vector2(-134.0, -114.0) * ui
+		sprint_c = bite_c + Vector2(-132.0, 0.0) * ui
+		eat_c = bite_c + Vector2(-286.0, -92.0) * ui
 	else:
-		# Portrait: two-column stack up the right edge (height to
-		# spare; keeps clear of joystick bottom-left + version pill).
-		atk1_c = bite_c + Vector2(-96.0, -88.0) * ui
-		atk2_c = bite_c + Vector2(0.0, -104.0) * ui
-		sprint_c = bite_c + Vector2(-96.0, -192.0) * ui
-		eat_c = bite_c + Vector2(0.0, -200.0) * ui
+		# Portrait: attacks stacked up the right edge, SPRINT/EAT in a
+		# column to their left (height to spare; keeps clear of the
+		# joystick bottom-left + version pill bottom-centre).
+		atk1_c = bite_c + Vector2(0.0, -124.0) * ui
+		atk2_c = bite_c + Vector2(0.0, -236.0) * ui
+		sprint_c = bite_c + Vector2(-120.0, -144.0) * ui
+		eat_c = bite_c + Vector2(-120.0, -256.0) * ui
 	var bite := Rect2(bite_c - Vector2(bite_r, bite_r), Vector2(bite_r, bite_r) * 2.0)
 	var atk1 := Rect2(atk1_c - Vector2(atk_r, atk_r), Vector2(atk_r, atk_r) * 2.0)
 	var atk2 := Rect2(atk2_c - Vector2(atk_r, atk_r), Vector2(atk_r, atk_r) * 2.0)
 	var sprint := Rect2(sprint_c - Vector2(btn_r, btn_r), Vector2(btn_r, btn_r) * 2.0)
 	var eat := Rect2(eat_c - Vector2(btn_r, btn_r), Vector2(btn_r, btn_r) * 2.0)
-	var hit_pad := 10.0 * ui # hit circles are larger than the visuals
-	# --- Joystick, bottom-left thumb zone (~140px base v0.3.6) ---
-	var joy_base_r := 70.0 * ui
+	var hit_pad := 10.0 # hit circles are visual radius + 10px at every size
+	# --- Joystick, bottom-left thumb zone (~160px base v0.5.2) ---
+	var joy_base_r := 80.0 * ui
 	var joy_hint := Vector2(margin + joy_base_r + 6.0, vp.y - margin - joy_base_r)
 	# --- Centre messages: toast sits top-centre in the gap between bars
 	# and minimap in landscape (clear of the cluster); banner under it.
@@ -197,8 +208,8 @@ static func compute_layout(vp: Vector2) -> Dictionary:
 		"hit_bite": bite.grow(hit_pad), "hit_atk1": atk1.grow(hit_pad),
 		"hit_atk2": atk2.grow(hit_pad),
 		"joy_hint_center": joy_hint, "joy_hint_radius": joy_base_r,
-		"joy_base_radius": joy_base_r, "joy_knob_radius": 34.0 * ui,
-		"joy_travel": 58.0 * ui,
+		"joy_base_radius": joy_base_r, "joy_knob_radius": 39.0 * ui,
+		"joy_travel": 66.0 * ui,
 		"joy_zone": Rect2(0, vp.y * 0.35, vp.x * 0.42, vp.y * 0.65),
 		"banner_y": banner_y, "toast_rect": toast, "prompt_y": prompt_y,
 		"version_pill": pill, "rotate_hint": rotate_hint, "cards": cards,
@@ -575,7 +586,7 @@ func _draw() -> void:
 			draw_circle(mm_c + Vector2(d["pos"].x, d["pos"].z) * mm_scale, 3.0, Color(0.95, 0.85, 0.45))
 	draw_circle(mm_c + Vector2(game.player_pos.x, game.player_pos.z) * mm_scale, 5.5, Color(1, 0.95, 0.6))
 
-	# Action cluster (v0.3.6, 5 buttons v0.5.1): big round
+	# Action cluster (v0.3.6, 5 buttons v0.5.1, bigger v0.5.2): big round
 	# semi-transparent buttons under the right thumb — BITE corner,
 	# unique attacks arced above/left, SPRINT + EAT clear of them.
 	# Pressed state same frame; cooldown pie sweep + stamina-grey per
@@ -583,10 +594,10 @@ func _draw() -> void:
 	var ui: float = L["ui"]
 	_draw_action_button(L["btn_eat_center"], float(L["btn_radius"]),
 		Color(0.13, 0.38, 0.17, 0.72), Color(0.30, 0.72, 0.32, 0.95),
-		eat_held, game.eat_label(), int(18.0 * ui))
+		eat_held, game.eat_label(), int(20.0 * ui))
 	_draw_action_button(L["btn_sprint_center"], float(L["btn_radius"]),
 		Color(0.50, 0.34, 0.10, 0.72), Color(0.92, 0.66, 0.16, 0.96),
-		sprint_held, "SPRINT", int(17.0 * ui))
+		sprint_held, "SPRINT", int(19.0 * ui))
 	var hud_kit: Array = game.P()["attacks"]
 	var atk_centers: Array = [L["btn_bite_center"], L["btn_atk1_center"], L["btn_atk2_center"]]
 	var atk_radii: Array = [float(L["bite_radius"]), float(L["atk_radius"]), float(L["atk_radius"])]
@@ -600,7 +611,7 @@ func _draw() -> void:
 		var afford: bool = game.attack_affordable(slot)
 		var col: Color = atk_cols[slot] if afford else Color(0.25, 0.25, 0.25, 0.62)
 		_draw_action_button(c, r, col, atk_held_cols[slot],
-			bool(attack_held[slot]), "", int(20.0 * ui))
+			bool(attack_held[slot]), "", int(23.0 * ui))
 		var frac: float = game.attack_cd_frac(slot)
 		if frac > 0.0:
 			var pts := PackedVector2Array([c])
@@ -611,11 +622,11 @@ func _draw() -> void:
 			draw_colored_polygon(pts, Color(0, 0, 0, 0.45))
 		var label_col := Color.WHITE if afford else Color(0.75, 0.75, 0.75, 0.85)
 		_center_text(c.x, c.y - 2.0 * ui, String(hud_kit[slot]["icon"]),
-			int(20.0 * ui), label_col, r * 2.0 - 8.0)
-		_center_text(c.x, c.y + 20.0 * ui, String(hud_kit[slot]["label"]),
-			int((21.0 if slot == 0 else 15.0) * ui), label_col, r * 2.0 - 6.0)
+			int(23.0 * ui), label_col, r * 2.0 - 8.0)
+		_center_text(c.x, c.y + 23.0 * ui, String(hud_kit[slot]["label"]),
+			int((24.0 if slot == 0 else 17.0) * ui), label_col, r * 2.0 - 6.0)
 
-	# Joystick: ~140px base, big knob (v0.3.6).
+	# Joystick: ~160px base, big knob (v0.5.2).
 	var joy_base_r: float = L["joy_base_radius"]
 	var joy_knob_r: float = L["joy_knob_radius"]
 	var joy_travel: float = L["joy_travel"]
