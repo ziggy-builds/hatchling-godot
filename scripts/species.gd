@@ -23,6 +23,10 @@ extends RefCounted
 ## scaled ~0.55x, species ratios preserved (para thirsty, compy
 ## frequent-small, raptor hungry, trike huge appetite). Wild dinos
 ## read the same table, so behaviour cadence scales coherently.
+## v0.5.5 camera body metrics (Cat: camera "at the tip of the tail a
+## little over head height"): body_length/head_height are metres at
+## player_scale()==1.0; tail_frac = tail-tip offset behind the origin
+## as a fraction of body_length. main3d scales them by player_scale().
 ## Units: speeds m/s, accel m/s^2, turn rad/s, drains points/sec,
 ## mass kg (relative knockback), radii metres, senses metres.
 ## top_speed is the ADULT cruise maximum; the player scales it by
@@ -48,6 +52,7 @@ const TABLE := {
 		"diet": "Herbivore", "difficulty": "Balanced", "attack_name": "Bite",
 		"trait": "Para: keen senses · deep stamina · thirsty",
 		"player_scale": 1.0, "meat_nutrition": 0.0,
+		"body_length": 4.6, "head_height": 2.6, "tail_frac": 0.48,
 		"strengths": "Keen senses, deep stamina, strong swimmer, grows fast",
 		"weaknesses": "Weak kick, thin hide, gets thirsty fast",
 		# locomotion
@@ -79,6 +84,7 @@ const TABLE := {
 		"diet": "Herbivore", "difficulty": "Easy defence", "attack_name": "Bite",
 		"trait": "Trike: armour · herd defence · huge appetite",
 		"player_scale": 1.05, "meat_nutrition": 0.0,
+		"body_length": 4.8, "head_height": 1.9, "tail_frac": 0.42,
 		"strengths": "Huge HP, thick armour, horn gore, defends the herd",
 		"weaknesses": "Slow, turns like a truck, enormous appetite, poor swimmer",
 		"top_speed": 5.4, "sprint_mult": 1.35, "accel": 8.0, "decel": 10.0,
@@ -106,6 +112,7 @@ const TABLE := {
 		"diet": "Herbivore", "difficulty": "Hard · fragile", "attack_name": "Bite",
 		"trait": "Compy: zigzag · flock · eat constantly",
 		"player_scale": 0.72, "meat_nutrition": 0.0,
+		"body_length": 1.9, "head_height": 0.95, "tail_frac": 0.50,
 		"strengths": "Fastest launch and turn in the valley, hard to catch, alert at night",
 		"weaknesses": "Fragile, harmless bite, tiny stomach — must eat constantly",
 		"top_speed": 6.2, "sprint_mult": 1.45, "accel": 22.0, "decel": 24.0,
@@ -133,6 +140,7 @@ const TABLE := {
 		"diet": "Carnivore", "difficulty": "Predator", "attack_name": "Bite",
 		"trait": "Raptor: smell prey · burst hunt · always hungry",
 		"player_scale": 0.92, "meat_nutrition": 42.0,
+		"body_length": 3.4, "head_height": 1.7, "tail_frac": 0.50,
 		"strengths": "Fastest sprint, savage bite, tracks prey by smell, bolder at night",
 		"weaknesses": "Low endurance — outlast the burst; fragile; always hungry; hates deep water",
 		"top_speed": 7.0, "sprint_mult": 1.50, "accel": 18.0, "decel": 20.0,

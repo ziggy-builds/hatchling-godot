@@ -1,5 +1,5 @@
 extends Node3D
-## HATCHLING — Godot 3D (v0.5.4). Jurassic-valley rebuild of the 2D M1 slice.
+## HATCHLING — Godot 3D (v0.5.5). Jurassic-valley rebuild of the 2D M1 slice.
 ## v0.5.2 (Cat, second ask: "Increase the button sizes"): decisively
 ## bigger touch cluster — BITE ~124px, unique attacks ~96px,
 ## SPRINT/EAT ~88px, joystick base ~160px on Cat's phone; cluster
@@ -85,10 +85,10 @@ var eat_cd := 0.0 # EAT/DRINK repeat gate (hold-repeat + key polling)
 # Camera
 var cam: Camera3D
 var cam_yaw := 2.6
-var cam_pitch := 0.42
-var cam_dist := 9.5
+var cam_pitch := 0.30 # v0.5.5: lower default — just over head height
+var cam_dist := 3.0
 var cam_yaw_target := 2.6 # v0.2.4: orbit targets + exp damping = inertia feel
-var cam_pitch_target := 0.42
+var cam_pitch_target := 0.30
 var cam_focus_smooth := Vector3.ZERO
 var cam_focus_init := false
 # v0.3.5 look sensitivity (Cat: orbit "super sensitive" while walking).
@@ -251,6 +251,7 @@ func _ready() -> void:
 	_spawn_wild()
 	cam = Camera3D.new()
 	cam.fov = 62.0
+	cam.near = 0.05 # v0.5.5: tail-tip camera must not clip the tail
 	cam.far = 900.0
 	add_child(cam)
 	var layer := CanvasLayer.new()
@@ -1509,7 +1510,7 @@ func debug_state() -> Dictionary:
 		"started": started, "player_pos": player_pos, "hp": hp, "hunger": hunger,
 		"thirst": thirst, "growth": growth, "stage": stage_name(),
 		"wild_total": wild.size(), "counts": counts, "ferns": ferns.size(),
-		"day": day, "day_t": day_t, "version": "0.5.4",
+		"day": day, "day_t": day_t, "version": "0.5.5",
 		"player_species": player_species, "selected_species": selected_species,
 		"diet": P()["diet"], "meats": meats.size(),
 		"hp_max": hp_max(), "hunger_cap": hunger_cap(), "thirst_cap": thirst_cap(),
@@ -1571,6 +1572,40 @@ func debug_checks() -> Dictionary:
 		"worst_trunk_gap_m": worst, "fog_density": env.environment.fog_density,
 		"ambient_energy": env.environment.ambient_light_energy,
 		"cam_dist": cam_dist, "stage_scale": player_scale()}
+
+## Verification: v0.5.5 tail-tip camera — distance/height per
+## species x stage vs body metrics, floor intact, orbit sign kept.
+func debug_camera_checks() -> Dictionary:
+	var save_species := player_species
+	var save_growth := growth
+	var per := {}
+	var sane := true
+	for sp in Species.ORDER:
+		player_species = sp
+		per[sp] = {}
+		for stage in 4:
+			growth = float(stage) * GROWTH_PER_STAGE + 1.0
+			var m := camera_metrics()
+			per[sp][STAGES[stage]] = m
+			# Anchored just past the tail tip, not metres behind it.
+			sane = sane and float(m["dist"]) > float(m["tail_offset"])
+			sane = sane and float(m["dist"]) < float(m["tail_offset"]) + 1.15
+			# A little over head height at default pitch.
+			sane = sane and float(m["height_ratio"]) > 1.05
+			sane = sane and float(m["height_ratio"]) < 1.50
+	# Species ordering at Adult: compy closest/lowest, trike furthest.
+	var adult := func(sp: String) -> Dictionary: return per[sp]["Adult"]
+	sane = sane and float(adult.call("compy")["dist"]) < float(adult.call("raptor")["dist"])
+	sane = sane and float(adult.call("raptor")["dist"]) < float(adult.call("para")["dist"])
+	sane = sane and float(adult.call("para")["dist"]) <= float(adult.call("trike")["dist"]) + 0.35
+	sane = sane and float(adult.call("compy")["cam_height_default_pitch"]) < float(adult.call("trike")["cam_height_default_pitch"])
+	player_species = save_species
+	growth = save_growth
+	_update_camera(0.0)
+	var floor_ok := cam.position.y >= height_at(cam.position.x, cam.position.z) + 0.35
+	return {"per_species_stage": per, "floor_ok": floor_ok,
+		"cam_near": cam.near, "default_pitch": 0.30,
+		"sane": sane and floor_ok and cam.near <= 0.06}
 
 ## Verification: v0.4.0 terrain — mesh vertices match height_at,
 ## splat weights sane, shoreline crossing, slope budget, spawn safe.
@@ -3121,12 +3156,59 @@ func _update_sun() -> void:
 		water_mat.set_shader_parameter("sky_color",
 			sky_mat.sky_horizon_color.lerp(Color(0.26, 0.48, 0.70), 0.45 + dusk_amt * 0.28))
 
+## v0.5.5 (Cat: "Fix the camera closer to the dinosaur position it at
+## the tip of the tail a little over head height"): camera anchor is
+## derived from the species body metrics in species.gd, scaled by
+## player_scale() so growth/species transitions are smooth (cam_dist
+## itself is exp-damped toward the target). Distance = tail-tip offset
+## behind the origin + a small margin; focus height = 0.85x head
+## height, so at the default pitch the camera sits ~1.15-1.3x head
+## height — a little over the head, looking forward over the dino.
+func camera_metrics() -> Dictionary:
+	var row := P()
+	var sc := player_scale()
+	var body_len := float(row["body_length"]) * sc
+	var head_h := float(row["head_height"]) * sc
+	var tail_off := body_len * float(row["tail_frac"])
+	var margin := clampf(0.30 * body_len, 0.45, 1.05)
+	var dist := tail_off + margin
+	var focus_h := head_h * 0.85
+	var cam_h := focus_h + dist * sin(0.30) # height at default pitch
+	return {"species": player_species, "stage": stage_name(),
+		"body_length": body_len, "head_height": head_h,
+		"tail_offset": tail_off, "margin": margin, "dist": dist,
+		"focus_height": focus_h, "cam_height_default_pitch": cam_h,
+		"height_ratio": cam_h / maxf(head_h, 0.01)}
+
+## Pull the camera in when a trunk/rock circle blocks the
+## focus->camera segment (cheap segment-circle test over colliders).
+func _camera_pull_in(focus: Vector3, want: Vector3) -> Vector3:
+	var seg := want - focus
+	var seg_len := seg.length()
+	if seg_len < 0.01:
+		return want
+	var dir := seg / seg_len
+	var best_t := seg_len
+	for c in colliders:
+		var to_c := Vector3(float(c["x"]), focus.y, float(c["z"])) - focus
+		var t := to_c.dot(dir)
+		if t < 0.2 or t > best_t:
+			continue
+		var closest := focus + dir * t
+		var dx := closest.x - float(c["x"])
+		var dz := closest.z - float(c["z"])
+		var r := float(c["r"]) + 0.35
+		if dx * dx + dz * dz < r * r:
+			best_t = maxf(t - r, 0.55) # stop before the trunk, never inside focus
+	return focus + dir * best_t
+
 func _update_camera(delta: float) -> void:
-	var stage_s: float = player_scale()
 	var cp := _camera_params() # v0.3.4: landscape framing
-	var dist_target := (6.5 + stage_s * 5.0) * float(cp["dist_mult"])
+	var cm := camera_metrics() # v0.5.5: tail-tip anchor, head height
+	# Landscape keeps a touch more room (10% -> 5%: Cat asked closer).
+	var dist_target := float(cm["dist"]) * (1.05 if bool(cp["landscape"]) else 1.0)
 	if delta > 0.0:
-		cam_dist = lerpf(cam_dist, dist_target, damp_k(2.0, delta))
+		cam_dist = lerpf(cam_dist, dist_target, damp_k(3.5, delta))
 		# Orbit inertia: actual yaw/pitch chase targets with exp damping
 		# v0.3.3: orbit chase 14 -> 22 (less perceived lag, inertia kept).
 		# v0.3.5: 22 -> 16 with the halved sensitivity — calmer settle, no
@@ -3138,9 +3220,15 @@ func _update_camera(delta: float) -> void:
 		cam_dist = dist_target
 		cam_yaw = cam_yaw_target
 		cam_pitch = cam_pitch_target
-	var focus := player_pos + Vector3(0, 1.6 * stage_s + 0.6, 0)
+	# Focus ahead of the dino along camera-forward so the body sits
+	# low in frame and doesn't block the centre; slight right shoulder.
+	var cam_fwd := Vector3(-sin(cam_yaw), 0, -cos(cam_yaw))
+	var cam_right := Vector3(cos(cam_yaw), 0, -sin(cam_yaw))
+	var focus := player_pos + cam_fwd * (float(cm["body_length"]) * 0.38) \
+		+ cam_right * (float(cm["body_length"]) * 0.10) \
+		+ Vector3(0, float(cm["focus_height"]), 0)
 	if started:
-		focus += player_vel * 0.32 # velocity lookahead
+		focus += player_vel * 0.18 # velocity lookahead (halved: closer cam)
 	if not started:
 		cam_yaw_target += delta * 0.05
 		cam_yaw = cam_yaw_target
@@ -3151,18 +3239,22 @@ func _update_camera(delta: float) -> void:
 		cam_focus_smooth = focus
 		cam_focus_init = true
 	else:
-		cam_focus_smooth = cam_focus_smooth.lerp(focus, damp_k(10.0, delta))
+		cam_focus_smooth = cam_focus_smooth.lerp(focus, damp_k(12.0, delta))
 	var back := Vector3(sin(cam_yaw) * cos(cam_pitch), sin(cam_pitch), cos(cam_yaw) * cos(cam_pitch))
 	var want := cam_focus_smooth + back * (cam_dist if started else float(cp["title_dist"]))
-	want.y = maxf(want.y, height_at(want.x, want.z) + 2.2)
+	if started:
+		want = _camera_pull_in(cam_focus_smooth, want)
+	# Hard floor, scaled to the body: a compy/hatchling camera lives
+	# well under the old flat 1.6m floor, but it may still never sit
+	# under the terrain (v0.2.2 'ground is gone' death-frame view).
+	var floor_clear := clampf(float(cm["head_height"]) * 0.75, 0.40, 1.6) if started else 2.2
+	want.y = maxf(want.y, height_at(want.x, want.z) + floor_clear)
 	if delta > 0.0 and cam.position.length() > 0.1:
-		cam.position = cam.position.lerp(want, damp_k(9.0, delta))
+		cam.position = cam.position.lerp(want, damp_k(11.0, delta))
 	else:
 		cam.position = want
-	# Hard floor: the lerped camera may never sit under the terrain
-	# (that was the v0.2.2 'ground is gone' death-frame view).
-	cam.position.y = maxf(cam.position.y, height_at(cam.position.x, cam.position.z) + 1.6)
-	cam.position.y = maxf(cam.position.y, WATER_Y + 1.2)
+	cam.position.y = maxf(cam.position.y, height_at(cam.position.x, cam.position.z) + floor_clear)
+	cam.position.y = maxf(cam.position.y, WATER_Y + clampf(floor_clear * 0.7, 0.30, 1.2))
 	# Subtle sprint FOV kick
 	var target_fov := float(cp["base_fov"]) + 5.0 * sprint_amt
 	cam.fov = lerpf(cam.fov, target_fov, damp_k(4.0, delta)) if delta > 0.0 else target_fov

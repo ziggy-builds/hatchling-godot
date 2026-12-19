@@ -11,9 +11,24 @@ watch the tree line — wild raptors hunt at dusk, trike herds defend their own,
 compys zigzag away, and your own kind (herd/flock/pack) stays close.
 4-minute day/night cycle with dawn gold, dusk orange, and moonlit nights.
 
-Version: v0.5.4
+Version: v0.5.5
 
 ## Changelog
+- v0.5.5 (2026-12-19, Cat: "Fix the camera closer to the dinosaur
+  position it at the tip of the tail a little over head height"):
+  camera anchor derived from per-species body metrics in species.gd
+  (body_length/head_height/tail_frac, scaled by player_scale so
+  growth transitions smoothly). Distance = tail-tip offset + small
+  margin (adult Para ~3.4m, Trike ~3.3m, Raptor ~2.6m, Compy ~1.2m;
+  was ~9-12m), focus at 0.85x head height ahead of the dino with a
+  slight shoulder offset, default pitch 0.42 -> 0.30 so the camera
+  sits ~1.2-1.3x head height. Tree/rock pull-in on the
+  focus->camera segment, near plane 0.05, hard floor scaled to body
+  size (compy/hatchling cameras live under the old flat 1.6m floor
+  but never under terrain). Orbit drag sign/sensitivity, pitch
+  limits, FOV bases and sprint kick unchanged; title camera
+  unchanged. debug_camera_checks asserts dist/height per
+  species x stage.
 - v0.5.4 (2026-12-19, Cat: "Give the compy the same build upgrade
   treatment as the other 3 species"): no verifiable CC0 rigged
   compy exists (Quaternius pack has none; alternatives paid or
