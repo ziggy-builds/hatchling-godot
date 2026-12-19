@@ -11,9 +11,17 @@ watch the tree line — wild raptors hunt at dusk, trike herds defend their own,
 compys zigzag away, and your own kind (herd/flock/pack) stays close.
 4-minute day/night cycle with dawn gold, dusk orange, and moonlit nights.
 
-Version: v0.5.2
+Version: v0.5.3
 
 ## Changelog
+- v0.5.3 (2026-12-19, Cat: "Slow the hunger and thirst drain"):
+  all hunger/thirst drains scaled ~0.55x in species.gd, species
+  ratios preserved. Para 0.55/0.80 -> 0.30/0.44 (full-to-empty
+  ~5.6/~3.8 min), Trike 1.15/0.85 -> 0.63/0.47 (~4.8/~5.3 min),
+  Compy 0.38/0.30 -> 0.21/0.17 (~3.2/~3.4 min), Raptor
+  0.95/0.60 -> 0.52/0.33 (~2.9/~3.5 min). Wild dinos read the same
+  table, so graze/drink/hunt cadence scales coherently; growth
+  still requires eating, starvation timelines roughly double.
 - v0.5.2 (2026-12-19, Cat, second ask: "Increase the button sizes"):
   decisively bigger touch cluster — BITE ~100px -> ~124px diameter,
   unique attacks ~76px -> ~96px, SPRINT/EAT ~72px -> ~88px, joystick

@@ -19,6 +19,10 @@ extends RefCounted
 ## table for the player and every wild dino; overlay3d.gd reads it for the
 ## title-screen species cards. To rebalance a species, edit one row.
 ##
+## v0.5.3 (Cat: "Slow the hunger and thirst drain"): all drains
+## scaled ~0.55x, species ratios preserved (para thirsty, compy
+## frequent-small, raptor hungry, trike huge appetite). Wild dinos
+## read the same table, so behaviour cadence scales coherently.
 ## Units: speeds m/s, accel m/s^2, turn rad/s, drains points/sec,
 ## mass kg (relative knockback), radii metres, senses metres.
 ## top_speed is the ADULT cruise maximum; the player scales it by
@@ -57,7 +61,7 @@ const TABLE := {
 		"radius": 0.55, "size_scale": 1.0, "attack_cd": 0.65,
 		# metabolism
 		"hunger_cap": 100.0, "thirst_cap": 100.0,
-		"hunger_drain": 0.55, "thirst_drain": 0.80,
+		"hunger_drain": 0.30, "thirst_drain": 0.44,
 		"growth_rate": 1.0, "fern_nutrition": 26.0,
 		# senses / behaviour
 		"sight": 70.0, "smell": 40.0, "hearing": 55.0,
@@ -85,7 +89,7 @@ const TABLE := {
 		"hp": 260.0, "damage": 22.0, "armour": 0.55, "mass": 6000.0,
 		"radius": 0.95, "size_scale": 1.05, "attack_cd": 1.6,
 		"hunger_cap": 180.0, "thirst_cap": 150.0,
-		"hunger_drain": 1.15, "thirst_drain": 0.85,
+		"hunger_drain": 0.63, "thirst_drain": 0.47,
 		"growth_rate": 0.6, "fern_nutrition": 18.0,
 		"sight": 45.0, "smell": 25.0, "hearing": 35.0,
 		"aggression": 0.35, "flee_threshold": 0.18, "boldness": 0.80,
@@ -112,7 +116,7 @@ const TABLE := {
 		"hp": 35.0, "damage": 1.0, "armour": 0.0, "mass": 3.0,
 		"radius": 0.25, "size_scale": 1.0, "attack_cd": 0.45,
 		"hunger_cap": 40.0, "thirst_cap": 35.0,
-		"hunger_drain": 0.38, "thirst_drain": 0.30,
+		"hunger_drain": 0.21, "thirst_drain": 0.17,
 		"growth_rate": 1.8, "fern_nutrition": 12.0,
 		"sight": 40.0, "smell": 30.0, "hearing": 60.0,
 		"aggression": 0.05, "flee_threshold": 0.60, "boldness": 0.15,
@@ -139,7 +143,7 @@ const TABLE := {
 		"hp": 90.0, "damage": 11.0, "armour": 0.10, "mass": 70.0,
 		"radius": 0.45, "size_scale": 1.0, "attack_cd": 0.90,
 		"hunger_cap": 90.0, "thirst_cap": 70.0,
-		"hunger_drain": 0.95, "thirst_drain": 0.60,
+		"hunger_drain": 0.52, "thirst_drain": 0.33,
 		"growth_rate": 0.9, "fern_nutrition": 0.0,
 		"sight": 48.0, "smell": 85.0, "hearing": 50.0,
 		"aggression": 0.90, "flee_threshold": 0.25, "boldness": 0.85,

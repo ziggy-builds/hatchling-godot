@@ -1,5 +1,5 @@
 extends Node3D
-## HATCHLING — Godot 3D (v0.5.2). Jurassic-valley rebuild of the 2D M1 slice.
+## HATCHLING — Godot 3D (v0.5.3). Jurassic-valley rebuild of the 2D M1 slice.
 ## v0.5.2 (Cat, second ask: "Increase the button sizes"): decisively
 ## bigger touch cluster — BITE ~124px, unique attacks ~96px,
 ## SPRINT/EAT ~88px, joystick base ~160px on Cat's phone; cluster
@@ -1509,7 +1509,7 @@ func debug_state() -> Dictionary:
 		"started": started, "player_pos": player_pos, "hp": hp, "hunger": hunger,
 		"thirst": thirst, "growth": growth, "stage": stage_name(),
 		"wild_total": wild.size(), "counts": counts, "ferns": ferns.size(),
-		"day": day, "day_t": day_t, "version": "0.5.2",
+		"day": day, "day_t": day_t, "version": "0.5.3",
 		"player_species": player_species, "selected_species": selected_species,
 		"diet": P()["diet"], "meats": meats.size(),
 		"hp_max": hp_max(), "hunger_cap": hunger_cap(), "thirst_cap": thirst_cap(),
