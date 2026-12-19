@@ -33,6 +33,12 @@ await call('game_eval', { code: 'var s = get_tree().current_scene\ns.day_t = 0.8
 await call('game_eval', { code: 'var s = get_tree().current_scene\ns.debug_force_eat()\ns.debug_force_eat()\nreturn s.debug_state()' });
 await call('game_eval', { code: 'var s = get_tree().current_scene\ns.day_t = 0.5\ns._update_sun()\nreturn s.debug_checks()' });
 await call('game_eval', { code: 'var s = get_tree().current_scene\ns.hp = 0.05\ns.hunger = 0.0\ns._update_stats(1.0)\nvar dead_hp = s.hp\ns._respawn()\ns._update_camera(0.016)\nreturn {"dead_hp_clamped": dead_hp, "respawn_hp": s.hp, "player_pos": s.player_pos, "spawn_ground_h": s.height_at(24.0, 30.0), "cam_y": s.cam.position.y, "cam_ground_h": s.height_at(s.cam.position.x, s.cam.position.z), "checks": s.debug_checks()}' });
+await call('game_eval', { code: 'var s = get_tree().current_scene\nreturn s.debug_movement_checks()' });
+await call('game_eval', { code: 'var s = get_tree().current_scene\ns._respawn()\ns.overlay.joy_vec = Vector2(0, -1)\nreturn {"sim_input": "full_up"}' });
+await sleep(1500);
+await call('game_eval', { code: 'var s = get_tree().current_scene\nvar sp = s.player_speed_now\ns.overlay.joy_vec = Vector2.ZERO\nreturn {"speed_after_1p5s_full_tilt": sp, "player_vel": s.player_vel, "pos": s.player_pos}' });
+await sleep(1200);
+await call('game_eval', { code: 'var s = get_tree().current_scene\nreturn {"speed_after_release_1p2s": s.player_speed_now, "checks": s.debug_checks(), "move": s.debug_movement_checks()}' });
 await call('get_debug_output', {});
 await call('stop_project', {});
 clearTimeout(timeout); server.kill(); process.exit(0);

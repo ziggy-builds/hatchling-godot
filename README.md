@@ -8,9 +8,21 @@ You are a young Parasaurolophus in a misty valley: eat ferns to grow through 4 s
 Utahraptors hunt at dusk. Triceratops herds graze and flee; Compsognathus zigzag away.
 4-minute day/night cycle with dawn gold, dusk orange, and moonlit nights.
 
-Version: v0.2.3
+Version: v0.2.4
 
 ## Changelog
+- v0.2.4 (2026-12-19, Cat: "Optimize movement mechanics"): real velocity
+  model — accel/decel curves (hatchling full speed ~0.20s, sprint stop
+  ~5.0m), turn-rate caps (6.0 rad/s slow → 2.7 sprint), analog joystick
+  (0.14 deadzone, shaped curve: half tilt ≈ 0.33 speed, rim = 1.0),
+  diagonal == cardinal, sprint ramp + stamina lockout, slope/wading/deep-
+  water drag, smoothed terrain Y. Camera: exp-damped orbit w/ inertia,
+  velocity lookahead, sprint FOV kick 62→67, hard floor kept. Collision:
+  374 trunk/rock circles, slide push-out for player + wild; soft world
+  bounds. Gait phase from distance/stride (no foot-slide), lean into
+  turns, pitch into accel, tail sway by speed. Delta capped 50ms; all
+  lerps exp-damped (frame-rate independent). MCP-verified incl. simulated
+  full-tilt input → 5.26 m/s, release → 0, zero errors.
 - v0.2.3 (2026-12-19, Cat screenshot "Ground is gone"): death-frame view could
   put the lerped camera under terrain, so culled terrain backfaces showed sky
   below the horizon. Terrain material now double-sided with an explicit

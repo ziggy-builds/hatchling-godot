@@ -1,5 +1,5 @@
 extends Node3D
-## HATCHLING — Godot 3D (v0.2.3). Jurassic-valley rebuild of the 2D M1 slice.
+## HATCHLING — Godot 3D (v0.2.4). Jurassic-valley rebuild of the 2D M1 slice.
 ## Same scope: grow through 4 stages, eat/drink, trike herd + compy prey +
 ## raptor hunters, day/night. Original procedural models/materials only.
 
@@ -27,6 +27,12 @@ var player_yaw := 2.6
 var player_parts: Dictionary = {}
 var player_phase := 0.0
 var player_speed_now := 0.0
+var player_vel := Vector3.ZERO # v0.2.4: real velocity w/ accel curves
+var player_y_smooth := 0.0
+var sprint_amt := 0.0 # 0..1 ramped sprint factor
+var sprint_lockout := false
+var player_lean := 0.0 # roll into turns, fed to gait anim
+var player_pitch := 0.0 # pitch into accel/decel
 var hp := 100.0
 var hunger := 82.0
 var thirst := 82.0
@@ -40,6 +46,10 @@ var cam: Camera3D
 var cam_yaw := 2.6
 var cam_pitch := 0.42
 var cam_dist := 9.5
+var cam_yaw_target := 2.6 # v0.2.4: orbit targets + exp damping = inertia feel
+var cam_pitch_target := 0.42
+var cam_focus_smooth := Vector3.ZERO
+var cam_focus_init := false
 
 # World
 var sun: DirectionalLight3D
@@ -51,6 +61,7 @@ var wild: Array = [] # dino dicts
 var overlay: Control
 var water_mat: StandardMaterial3D
 var tree_debug: Array = [] # {x,z,bottom} trunk bases, for grounding checks
+var colliders: Array = [] # {x,z,r} trunk/rock circles for slide collision
 var terrain_mi: MeshInstance3D
 var time_alive := 0.0
 
@@ -64,6 +75,18 @@ func growth_frac() -> float:
 	if stage_idx() >= 3:
 		return 1.0
 	return fmod(growth, GROWTH_PER_STAGE) / GROWTH_PER_STAGE
+
+## Frame-rate-independent exponential damping factor.
+static func damp_k(rate: float, delta: float) -> float:
+	return 1.0 - exp(-rate * delta)
+
+## Joystick shaping: deadzone + fine-control curve. Raw magnitude 0..1 ->
+## speed fraction. Half tilt -> ~0.35 (fine control), rim -> 1.0.
+static func shape_input_mag(m: float) -> float:
+	if m < 0.14:
+		return 0.0
+	var t := clampf((m - 0.14) / 0.86, 0.0, 1.0)
+	return 0.75 * t + 0.25 * t * t * t
 
 func clock_text() -> String:
 	var mins := int(day_t * 24.0 * 60.0) % (24 * 60)
@@ -320,6 +343,7 @@ func _build_vegetation() -> void:
 		var trunk_centre_y: float = p.y + 2.6 * sy - 0.35
 		trunk_t.append(Transform3D(tb, Vector3(p.x, trunk_centre_y, p.z)))
 		tree_debug.append({"x": p.x, "z": p.z, "bottom": trunk_centre_y - 2.6 * sy})
+		colliders.append({"x": p.x, "z": p.z, "r": 0.48 * s})
 		canopy_t.append(Transform3D(tb.scaled(Vector3(1.15, 0.72, 1.15)),
 			Vector3(p.x, p.y + 5.1 * sy, p.z)))
 		canopy2_t.append(Transform3D(tb.scaled(Vector3(0.72, 0.55, 0.72)),
@@ -353,6 +377,7 @@ func _build_vegetation() -> void:
 		var lean := Basis(Vector3(cos(a), 0, sin(a)), rng.randf_range(0.08, 0.22))
 		palm_trunk_t.append(Transform3D(lean.scaled(Vector3(s, s, s)), Vector3(x, h + 2.45 * s, z)))
 		tree_debug.append({"x": x, "z": z, "bottom": h + 2.45 * s - 2.6 * s})
+		colliders.append({"x": x, "z": z, "r": 0.44 * s})
 		palm_top_t.append(Transform3D(Basis().scaled(Vector3(s * 1.5, s * 0.34, s * 1.5)),
 			Vector3(x + sin(a) * 0.8, h + 5.5 * s, z - cos(a) * 0.8)))
 	_multimesh(trunk_mesh, trunk_mat, palm_trunk_t)
@@ -419,6 +444,8 @@ func _build_vegetation() -> void:
 		rock_t.append(Transform3D(
 			Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(s, s * rng.randf_range(0.45, 0.8), s)),
 			p + Vector3(0, 0.15 * s, 0)))
+		if s > 0.9:
+			colliders.append({"x": p.x, "z": p.z, "r": 0.85 * s})
 	_multimesh(rock_mesh, rock_mat, rock_t)
 
 func _fern_transform(i: int) -> void:
@@ -468,6 +495,7 @@ func _spawn_player() -> void:
 	player_parts = DinoFactory.build("para")
 	add_child(player_parts["root"])
 	player_pos.y = height_at(player_pos.x, player_pos.z)
+	player_y_smooth = player_pos.y
 	_place(player_parts, player_pos, player_yaw, STAGE_SCALE[0])
 
 func _place(parts: Dictionary, pos: Vector3, yaw: float, scl: float) -> void:
@@ -495,7 +523,7 @@ func _add_wild(species: String, pos: Vector3, scl: float) -> void:
 		"species": species, "parts": parts, "pos": pos, "yaw": rng.randf() * TAU,
 		"scale": scl, "state": "graze", "state_t": rng.randf_range(1, 4),
 		"target": pos, "phase": rng.randf() * TAU, "speed_now": 0.0,
-		"hp": 60.0, "hunt_t": 0.0, "bite_cd": 0.0, "graze": 0.0, "prey": null,
+		"hp": 60.0, "hunt_t": 0.0, "bite_cd": 0.0, "graze": 0.0, "prey": null, "vel": Vector3.ZERO,
 	}
 	wild.append(d)
 	_place(parts, pos, d["yaw"], scl)
@@ -503,8 +531,8 @@ func _add_wild(species: String, pos: Vector3, scl: float) -> void:
 func orbit_camera(delta_px: Vector2) -> void:
 	# Drag right -> camera orbits right around the player (back vector
 	# (sin yaw, cos yaw) swings toward +X). v0.2.0 had this inverted.
-	cam_yaw += delta_px.x * 0.0052
-	cam_pitch = clampf(cam_pitch + delta_px.y * 0.004, 0.18, 1.15)
+	cam_yaw_target += delta_px.x * 0.0052
+	cam_pitch_target = clampf(cam_pitch_target + delta_px.y * 0.004, 0.18, 1.15)
 
 ## Joystick/keyboard input -> world movement yaw. Model faces -Z at yaw 0,
 ## so facing dir = (-sin yaw, -cos yaw). Camera sits at focus +
@@ -580,7 +608,7 @@ func debug_state() -> Dictionary:
 		"started": started, "player_pos": player_pos, "hp": hp, "hunger": hunger,
 		"thirst": thirst, "growth": growth, "stage": stage_name(),
 		"wild_total": wild.size(), "counts": counts, "ferns": ferns.size(),
-		"day": day, "day_t": day_t, "version": "0.2.3",
+		"day": day, "day_t": day_t, "version": "0.2.4",
 	}
 
 ## Verification: control directions + tree grounding, as numbers.
@@ -595,10 +623,10 @@ func debug_checks() -> Dictionary:
 		var dir := Vector3(-sin(y), 0, -cos(y))
 		dirs[dir_name] = {"dot_fwd": dir.dot(fwd), "dot_right": dir.dot(right)}
 	# Orbit: drag right must increase cam_yaw (camera orbits right)
-	var yaw_before := cam_yaw
+	var yaw_before := cam_yaw_target
 	orbit_camera(Vector2(40, 0))
-	var orbit_delta := cam_yaw - yaw_before
-	cam_yaw = yaw_before
+	var orbit_delta := cam_yaw_target - yaw_before
+	cam_yaw_target = yaw_before
 	# Tree grounding: trunk bottom vs analytic terrain height at same XZ.
 	# Expect about -0.35 (sunk); anything > 0 is floating.
 	var worst := -1e9
@@ -623,8 +651,46 @@ func debug_checks() -> Dictionary:
 		"ambient_energy": env.environment.ambient_light_energy,
 		"cam_dist": cam_dist, "stage_scale": STAGE_SCALE[stage_idx()]}
 
+## Verification: movement numbers as assertions (v0.2.4).
+func debug_movement_checks() -> Dictionary:
+	# Accel sim: hatchling stage_s 0.55, accel 15/0.55, top 5.2
+	var vel := Vector3.ZERO
+	var desired := Vector3(0, 0, -5.2)
+	var t_full := 0.0
+	var dt := 1.0 / 60.0
+	for i in 240:
+		vel = vel.move_toward(desired, (15.0 / 0.55) * dt)
+		t_full += dt
+		if vel.length() >= 5.19:
+			break
+	# Stop distance from sprint top speed (adult-ish 8.6*1.55), decel 19/1.05
+	var v := 8.6 * 1.55
+	var stop_d := 0.0
+	for i in 600:
+		if v <= 0.01:
+			break
+		stop_d += v * dt
+		v = maxf(0.0, v - (19.0 / 1.05) * dt)
+	# Diagonal == cardinal: normalized keys
+	var diag := Vector2(1, -1).normalized().length()
+	return {
+		"accel_time_to_full_hatchling_s": t_full,
+		"stop_distance_from_sprint_m": stop_d,
+		"joy_half_tilt_frac": shape_input_mag(0.5),
+		"joy_quarter_tilt_frac": shape_input_mag(0.25),
+		"joy_deadzone_frac": shape_input_mag(0.10),
+		"joy_rim_frac": shape_input_mag(1.0),
+		"diagonal_len": diag,
+		"top_speeds_by_stage": [5.2, 6.33, 7.47, 8.6],
+		"sprint_top_elder": 8.6 * 1.55,
+		"colliders": colliders.size(),
+		"player_vel": player_vel, "player_speed_now": player_speed_now,
+		"cam_fov": cam.fov if cam != null else -1.0,
+	}
+
 # ---------------------------------------------------------------- main loop
 func _process(delta: float) -> void:
+	delta = minf(delta, 0.05) # hitch cap: no physics explosions on frame spikes
 	time_alive += delta
 	if toast_t > 0.0:
 		toast_t -= delta
@@ -649,55 +715,108 @@ func _process(delta: float) -> void:
 			f["amount"] = minf(1.0, float(f["amount"]) + delta * 0.008)
 			_fern_transform(int(f["idx"]))
 
+func _collide(pos: Vector3, radius: float) -> Vector3:
+	# Circle push-out vs trunk/rock colliders: slide around, never snag.
+	for c in colliders:
+		var dx := pos.x - float(c["x"])
+		var dz := pos.z - float(c["z"])
+		var rr := radius + float(c["r"])
+		var d2 := dx * dx + dz * dz
+		if d2 < rr * rr and d2 > 0.0001:
+			var d := sqrt(d2)
+			pos.x = float(c["x"]) + dx / d * rr
+			pos.z = float(c["z"]) + dz / d * rr
+	return pos
+
 func _update_player(delta: float) -> void:
 	if dead_t > 0.0:
 		dead_t -= delta
+		player_vel = Vector3.ZERO
 		if dead_t <= 0.0:
 			_respawn()
 		return
 	var input := Vector2.ZERO
 	if overlay != null:
 		input = overlay.joy_vec
+	var keys := Vector2.ZERO
 	if Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT):
-		input.x -= 1.0
+		keys.x -= 1.0
 	if Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT):
-		input.x += 1.0
+		keys.x += 1.0
 	if Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP):
-		input.y -= 1.0
+		keys.y -= 1.0
 	if Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN):
-		input.y += 1.0
+		keys.y += 1.0
+	if keys.length() > 0.0:
+		input = keys.normalized() # diagonal == cardinal speed
 	if Input.is_key_pressed(KEY_E) or Input.is_key_pressed(KEY_SPACE):
 		try_eat_drink()
-	var sprint: bool = (overlay != null and bool(overlay.sprint_held)) or Input.is_key_pressed(KEY_SHIFT)
 	var stage_s: float = STAGE_SCALE[stage_idx()]
 	var base_speed := lerpf(5.2, 8.6, float(stage_idx()) / 3.0)
-	var speed := 0.0
-	if input.length() > 0.12:
-		var want := clampf(input.length(), 0.0, 1.0)
+	var mag := shape_input_mag(clampf(input.length(), 0.0, 1.0))
+	var want_sprint: bool = ((overlay != null and bool(overlay.sprint_held)) or Input.is_key_pressed(KEY_SHIFT)) and mag > 0.05
+	if stamina <= 0.5:
+		sprint_lockout = true
+	if sprint_lockout and stamina > 22.0:
+		sprint_lockout = false
+	var sprinting := want_sprint and not sprint_lockout
+	sprint_amt = lerpf(sprint_amt, 1.0 if sprinting else 0.0, damp_k(3.2, delta))
+	if sprinting:
+		stamina = maxf(0.0, stamina - delta * (10.0 + 8.0 * sprint_amt))
+	# Desired velocity (input direction, not facing: body turns to catch up)
+	var desired := Vector3.ZERO
+	if mag > 0.0:
 		var move_yaw := input_move_yaw(input)
-		# Face movement direction smoothly (model faces -Z at yaw 0)
-		var target_yaw := move_yaw
-		player_yaw = lerp_angle(player_yaw, target_yaw, clampf(delta * 7.0, 0.0, 1.0))
-		speed = base_speed * want
-		if sprint and stamina > 1.0:
-			speed *= 1.55
-			stamina = maxf(0.0, stamina - delta * 16.0)
-		if _in_deep_water(player_pos):
-			speed *= 0.45
-		var dir := Vector3(-sin(player_yaw), 0, -cos(player_yaw))
-		player_pos += dir * speed * delta
-		var d := Vector2(player_pos.x, player_pos.z).length()
-		if d > WORLD_R:
-			var k := WORLD_R / d
-			player_pos.x *= k
-			player_pos.z *= k
-	player_speed_now = lerpf(player_speed_now, speed, clampf(delta * 8.0, 0.0, 1.0))
-	player_phase += player_speed_now * delta * 1.9
-	player_pos.y = maxf(height_at(player_pos.x, player_pos.z), WATER_Y - 0.55)
+		var dir := Vector3(-sin(move_yaw), 0, -cos(move_yaw))
+		var top := base_speed * mag * (1.0 + 0.55 * sprint_amt)
+		# Slope: uphill costs, downhill gives a little
+		var ahead_h := height_at(player_pos.x + dir.x * 2.2, player_pos.z + dir.z * 2.2)
+		var slope := (ahead_h - height_at(player_pos.x, player_pos.z)) / 2.2
+		top *= clampf(1.0 - slope * 0.55, 0.62, 1.12)
+		# Water drag: shallow wading, deep swim-slow + stamina drain
+		var ground_h := height_at(player_pos.x, player_pos.z)
+		if ground_h < WATER_Y - 0.7:
+			top *= 0.45
+			stamina = maxf(0.0, stamina - delta * 6.0)
+		elif ground_h < WATER_Y + 0.12:
+			top *= 0.80
+		desired = dir * top
+		# Turn body toward travel: nimble at low speed, weightier at sprint
+		var turn_rate := lerpf(6.0, 2.7, clampf(player_speed_now / (base_speed * 1.55), 0.0, 1.0))
+		var dyaw := wrapf(move_yaw - player_yaw, -PI, PI)
+		var step := clampf(dyaw, -turn_rate * delta, turn_rate * delta)
+		player_yaw += step
+		player_lean = lerpf(player_lean, clampf(-step / maxf(delta, 0.001) * 0.035, -0.16, 0.16), damp_k(6.0, delta))
+	else:
+		player_lean = lerpf(player_lean, 0.0, damp_k(6.0, delta))
+	# Acceleration curves: brisk launch, firm stop, no ice
+	var accel := 15.0 / stage_s if desired.length() > player_vel.length() else 19.0 / stage_s
+	var prev_speed := player_vel.length()
+	player_vel = player_vel.move_toward(desired, accel * delta)
+	player_pitch = lerpf(player_pitch, clampf((player_vel.length() - prev_speed) / maxf(delta, 0.001) * -0.006, -0.10, 0.08), damp_k(5.0, delta))
+	player_pos += player_vel * delta
+	player_pos = _collide(player_pos, 0.55 * stage_s)
+	# Soft world bounds: push-back force inside the rim, hard clamp at edge
+	var d := Vector2(player_pos.x, player_pos.z).length()
+	if d > WORLD_R - 8.0:
+		var push := Vector3(-player_pos.x, 0, -player_pos.z).normalized() * (d - (WORLD_R - 8.0)) * 2.4
+		player_vel += push * delta
+	if d > WORLD_R:
+		var k := WORLD_R / d
+		player_pos.x *= k
+		player_pos.z *= k
+	player_speed_now = player_vel.length()
+	# Gait phase from distance travelled / stride length (no foot-sliding)
+	player_phase += player_speed_now * delta * (2.5 / stage_s)
+	var target_y := maxf(height_at(player_pos.x, player_pos.z), WATER_Y - 0.55)
+	if absf(target_y - player_y_smooth) > 2.5:
+		player_y_smooth = target_y
+	else:
+		player_y_smooth = lerpf(player_y_smooth, target_y, damp_k(16.0, delta))
+	player_pos.y = player_y_smooth
 	graze_amt = maxf(0.0, graze_amt - delta * 0.8)
 	_place(player_parts, player_pos, player_yaw, stage_s)
-	DinoFactory.animate(player_parts, player_phase, clampf(player_speed_now / 9.0, 0.0, 1.0), graze_amt, time_alive)
-	# Prompt
+	DinoFactory.animate(player_parts, player_phase, clampf(player_speed_now / 9.0, 0.0, 1.0), graze_amt, time_alive, player_lean, player_pitch)
 	if _near_water(player_pos):
 		prompt = "Tap DRINK"
 	elif _nearest_fern_dist() < 4.6:
@@ -720,8 +839,8 @@ func _update_stats(delta: float) -> void:
 		return
 	hunger = maxf(0.0, hunger - delta * 0.55)
 	thirst = maxf(0.0, thirst - delta * 0.75)
-	if player_speed_now < 1.0:
-		stamina = minf(100.0, stamina + delta * 11.0)
+	if sprint_amt < 0.15:
+		stamina = minf(100.0, stamina + delta * (11.0 if player_speed_now < 1.0 else 5.0))
 	if hunger <= 0.0 or thirst <= 0.0:
 		hp -= delta * 2.2
 	elif hunger > 45.0 and thirst > 45.0:
@@ -732,12 +851,17 @@ func _update_stats(delta: float) -> void:
 		_show_toast("You didn't make it…")
 
 func _respawn() -> void:
+	dead_t = 0.0
 	growth = maxf(0.0, growth * 0.5)
 	hp = 100.0
 	hunger = 80.0
 	thirst = 80.0
 	player_pos = Vector3(24, 0, 30)
 	player_pos.y = height_at(player_pos.x, player_pos.z)
+	player_y_smooth = player_pos.y
+	player_vel = Vector3.ZERO
+	sprint_amt = 0.0
+	cam_focus_init = false
 	_place(player_parts, player_pos, player_yaw, STAGE_SCALE[stage_idx()])
 	_update_camera(0.0) # snap: never lerp the camera through terrain
 	_show_toast("Day %d — a new %s" % [day, stage_name()])
@@ -885,28 +1009,44 @@ func _move_dino(d: Dictionary, desired: Vector3, speed: float, graze_target: flo
 		var diffp := Vector2(pos.x - player_pos.x, pos.z - player_pos.z)
 		if diffp.length() > 0.01 and diffp.length() < 2.6 and d["species"] != "raptor":
 			sep += Vector3(diffp.normalized().x, 0, diffp.normalized().y) * 0.8
-	var vel := desired * speed + sep * 2.2
+	var want_vel := desired * speed + sep * 2.2
 	if _in_deep_water(pos):
-		vel *= 0.5
+		want_vel *= 0.5
+	# Accel curves per urgency: hunters/fleeing launch hard, wander ambles.
+	var accel := 4.5
+	if speed > 7.0:
+		accel = 11.0
+	elif speed > 4.0:
+		accel = 7.0
+	var vel: Vector3 = d["vel"]
+	vel = vel.move_toward(want_vel, accel * delta)
 	pos += vel * delta
+	pos = _collide(pos, 0.6 * float(d["scale"]) if d["species"] != "compy" else 0.25)
+	# Soft bounds steering, then hard clamp
 	var dist_c := Vector2(pos.x, pos.z).length()
+	if dist_c > WORLD_R - 10.0:
+		vel += Vector3(-pos.x, 0, -pos.z).normalized() * (dist_c - (WORLD_R - 10.0)) * 1.8 * delta
 	if dist_c > WORLD_R:
 		pos.x *= WORLD_R / dist_c
 		pos.z *= WORLD_R / dist_c
-	pos.y = maxf(height_at(pos.x, pos.z), WATER_Y - 0.5)
+	var target_y := maxf(height_at(pos.x, pos.z), WATER_Y - 0.5)
+	pos.y = lerpf(pos.y, target_y, damp_k(14.0, delta)) if absf(target_y - pos.y) < 2.5 else target_y
 	d["pos"] = pos
+	d["vel"] = vel
 	var spd := Vector2(vel.x, vel.z).length()
-	d["speed_now"] = lerpf(float(d["speed_now"]), spd, clampf(delta * 6.0, 0.0, 1.0))
+	d["speed_now"] = spd
 	if spd > 0.4:
 		var target_yaw := atan2(-vel.x, -vel.z)
-		d["yaw"] = lerp_angle(float(d["yaw"]), target_yaw, clampf(delta * 5.0, 0.0, 1.0))
-	d["phase"] = float(d["phase"]) + float(d["speed_now"]) * delta * 1.9
-	d["graze"] = lerpf(float(d["graze"]), graze_target, clampf(delta * 3.0, 0.0, 1.0))
+		var turn_rate := lerpf(5.0, 2.4, clampf(spd / 9.0, 0.0, 1.0))
+		var dyaw := wrapf(target_yaw - float(d["yaw"]), -PI, PI)
+		d["yaw"] = float(d["yaw"]) + clampf(dyaw, -turn_rate * delta, turn_rate * delta)
+	d["phase"] = float(d["phase"]) + spd * delta * (2.5 / float(d["scale"]))
+	d["graze"] = lerpf(float(d["graze"]), graze_target, damp_k(3.0, delta))
 	_place(d["parts"], pos, float(d["yaw"]), float(d["scale"]))
-	DinoFactory.animate(d["parts"], float(d["phase"]), clampf(float(d["speed_now"]) / 9.0, 0.0, 1.0),
-		float(d["graze"]), time_alive + float(d["phase"]))
+	var lean := clampf(wrapf(atan2(-vel.x, -vel.z) - float(d["yaw"]), -PI, PI) * 0.12, -0.12, 0.12) if spd > 0.4 else 0.0
+	DinoFactory.animate(d["parts"], float(d["phase"]), clampf(spd / 9.0, 0.0, 1.0),
+		float(d["graze"]), time_alive + float(d["phase"]), lean, 0.0)
 
-# ---------------------------------------------------------------- sky/camera
 func _update_sun() -> void:
 	# day_t 0.25 sunrise, 0.5 noon, 0.75 sunset
 	var sun_ang := (day_t - 0.25) / 0.5 * PI # 0 at sunrise, PI at sunset
@@ -931,22 +1071,42 @@ func _update_sun() -> void:
 
 func _update_camera(delta: float) -> void:
 	var stage_s: float = STAGE_SCALE[stage_idx()]
-	cam_dist = lerpf(cam_dist, 6.5 + stage_s * 5.0, clampf(delta * 2.0, 0.0, 1.0)) if delta > 0.0 else 6.5 + stage_s * 5.0
+	if delta > 0.0:
+		cam_dist = lerpf(cam_dist, 6.5 + stage_s * 5.0, damp_k(2.0, delta))
+		# Orbit inertia: actual yaw/pitch chase targets with exp damping
+		cam_yaw = lerp_angle(cam_yaw, cam_yaw_target, damp_k(14.0, delta))
+		cam_pitch = lerpf(cam_pitch, cam_pitch_target, damp_k(14.0, delta))
+	else:
+		cam_dist = 6.5 + stage_s * 5.0
+		cam_yaw = cam_yaw_target
+		cam_pitch = cam_pitch_target
 	var focus := player_pos + Vector3(0, 1.6 * stage_s + 0.6, 0)
+	if started:
+		focus += player_vel * 0.32 # velocity lookahead
 	if not started:
-		# Slow cinematic orbit on title screen
-		cam_yaw += delta * 0.05
+		cam_yaw_target += delta * 0.05
+		cam_yaw = cam_yaw_target
 		focus = Vector3(0, 3.0, -30)
 		cam_pitch = 0.34
+		cam_pitch_target = 0.34
+	if not cam_focus_init or delta <= 0.0:
+		cam_focus_smooth = focus
+		cam_focus_init = true
+	else:
+		cam_focus_smooth = cam_focus_smooth.lerp(focus, damp_k(7.0, delta))
 	var back := Vector3(sin(cam_yaw) * cos(cam_pitch), sin(cam_pitch), cos(cam_yaw) * cos(cam_pitch))
-	var want := focus + back * (cam_dist if started else 46.0)
+	var want := cam_focus_smooth + back * (cam_dist if started else 46.0)
 	want.y = maxf(want.y, height_at(want.x, want.z) + 2.2)
 	if delta > 0.0 and cam.position.length() > 0.1:
-		cam.position = cam.position.lerp(want, clampf(delta * 5.0, 0.0, 1.0))
+		cam.position = cam.position.lerp(want, damp_k(6.5, delta))
 	else:
 		cam.position = want
 	# Hard floor: the lerped camera may never sit under the terrain
 	# (that was the v0.2.2 'ground is gone' death-frame view).
 	cam.position.y = maxf(cam.position.y, height_at(cam.position.x, cam.position.z) + 1.6)
 	cam.position.y = maxf(cam.position.y, WATER_Y + 1.2)
-	cam.look_at(focus, Vector3.UP)
+	# Subtle sprint FOV kick
+	var target_fov := 62.0 + 5.0 * sprint_amt
+	cam.fov = lerpf(cam.fov, target_fov, damp_k(4.0, delta)) if delta > 0.0 else target_fov
+	cam.look_at(cam_focus_smooth, Vector3.UP)
+

@@ -204,7 +204,7 @@ static func build(species: String) -> Dictionary:
 	return {"root": root, "body": body, "legs": legs, "tail": tail, "head": head}
 
 ## Animate gait. phase advances with distance; speed_norm 0..1; graze lowers head.
-static func animate(parts: Dictionary, phase: float, speed_norm: float, graze: float, t: float) -> void:
+static func animate(parts: Dictionary, phase: float, speed_norm: float, graze: float, t: float, lean: float = 0.0, pitch: float = 0.0) -> void:
 	var legs: Array = parts["legs"]
 	var amp := 0.55 * clampf(speed_norm, 0.0, 1.0)
 	for i in legs.size():
@@ -219,10 +219,11 @@ static func animate(parts: Dictionary, phase: float, speed_norm: float, graze: f
 		leg.rotation.x = sin(phase + off) * amp * (0.55 if i >= 2 and legs.size() > 2 else 1.0)
 	var body: Node3D = parts["body"]
 	body.position.y = absf(sin(phase)) * 0.07 * speed_norm + sin(t * 1.7) * 0.012
-	body.rotation.z = sin(phase) * 0.03 * speed_norm
+	body.rotation.z = sin(phase) * 0.03 * speed_norm + lean
+	body.rotation.x = pitch + speed_norm * 0.04 # nose-down drive at speed
 	var tail: Array = parts["tail"]
 	for i in tail.size():
 		var seg: Node3D = tail[i]
-		seg.rotation.y = sin(phase * 0.5 - float(i) * 0.7 + t * 0.6) * (0.10 + 0.10 * speed_norm)
+		seg.rotation.y = sin(phase * 0.5 - float(i) * 0.7 + t * 0.6) * (0.06 + 0.16 * speed_norm) - lean * 0.7
 	var head: Node3D = parts["head"]
-	head.rotation.x = graze * 0.85 + sin(phase * 2.0) * 0.04 * speed_norm + sin(t * 0.9) * 0.03
+	head.rotation.x = graze * 0.85 - pitch * 0.7 + sin(phase * 2.0) * 0.04 * speed_norm + sin(t * 0.9) * 0.03
