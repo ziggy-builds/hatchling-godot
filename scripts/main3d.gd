@@ -1,5 +1,12 @@
 extends Node3D
-## HATCHLING — Godot 3D (v0.7.3).
+## HATCHLING — Godot 3D (v0.7.4).
+## v0.7.4 (Cat picked "Blender trees/rocks full set"): ALL 300
+## valley trees are Blender GLB variants (7: broadleaf/emergent/
+## buttress/conifer/palm/snag/sapling, habitat-distributed —
+## palms near water, conifers foothills), 90 rocks (5 variants),
+## 200 edible ferns (2 bright variants, readable as food) +
+## wild-fern/bush decor; grass tufts stay procedural for perf.
+## Colliders/grounding/culling preserved. debug_blender_checks.
 ## v0.7.3 (Cat: install Blender + test pipeline): Blender 4.5.2 LTS
 ## headless toolchain (~/workspace/blender/, script
 ## scripts/build_assets.py there). Original low-poly assets built in
@@ -172,7 +179,7 @@ var sun: DirectionalLight3D
 var env: WorldEnvironment
 var sky_mat: ProceduralSkyMaterial
 var ferns: Array = [] # {pos:Vector3, amount:float, idx:int}
-var fern_mm: MultiMesh
+var fern_mms: Array = [] # v0.7.4 two edible-fern variant MultiMeshes
 var wild: Array = [] # dino dicts
 var meats: Array = [] # carcasses {pos, amount, species, node, t} (v0.5.0 raptor diet)
 var wild_model_pool: Dictionary = {} # species -> hidden parts, reused on rebalance
@@ -181,16 +188,39 @@ var overlay: Control
 var water_mat: ShaderMaterial # v0.4.1 depth-faded shoreline water
 var water_mi: MeshInstance3D # lake mesh, for shore verification
 var tree_debug: Array = [] # {x,z,bottom} trunk bases, for grounding checks
-# v0.7.3 Blender pipeline assets (original, built headless in Blender
+# v0.7.3/v0.7.4 Blender assets (original, built headless in Blender
 # 4.5.2 Python, exported GLB; see ~/workspace/blender/README-SETUP.md)
 const BLENDER_TREES := [
 	preload("res://assets/blender/tree_broadleaf.glb"),
 	preload("res://assets/blender/tree_emergent.glb"),
 	preload("res://assets/blender/tree_buttress.glb"),
+	preload("res://assets/blender/tree_conifer.glb"),
+	preload("res://assets/blender/tree_palm.glb"),
+	preload("res://assets/blender/tree_snag.glb"),
+	preload("res://assets/blender/tree_sapling.glb"),
 ]
+const BLENDER_ROCKS := [
+	preload("res://assets/blender/rock_boulder.glb"),
+	preload("res://assets/blender/rock_cluster.glb"),
+	preload("res://assets/blender/rock_slab.glb"),
+	preload("res://assets/blender/rock_spire.glb"),
+	preload("res://assets/blender/rock_mossy.glb"),
+]
+const BLENDER_FERNS := [ # edible a/b (bright), wild (dark decor)
+	preload("res://assets/blender/fern_edible_a.glb"),
+	preload("res://assets/blender/fern_edible_b.glb"),
+	preload("res://assets/blender/fern_wild.glb"),
+]
+const BLENDER_BUSH := preload("res://assets/blender/bush.glb")
 const BLENDER_CRITTER := preload("res://assets/blender/test_critter.glb")
-const BLENDER_TREE_COUNT := 90 # of 300 valley trees; rest stay procedural
-var blender_tree_counts: Array = [0, 0, 0]
+var blender_tree_counts: Array = [0, 0, 0, 0, 0, 0, 0]
+var blender_rock_counts: Array = [0, 0, 0, 0, 0]
+var wild_fern_count := 0
+var bush_count := 0
+var rock_debug: Array = [] # {x,z,bottom} for grounding checks
+var palm_water_d: Array = [] # palm distance to shore/river (habitat check)
+var conifer_radii: Array = []
+var jungle_radii: Array = []
 var _blender_keepalive: Array = [] # GLB instances kept alive (mesh source)
 var colliders: Array = [] # {x,z,r} trunk/rock circles for slide collision
 var collider_grid: Dictionary = {} # v0.7.0 spatial hash: Vector2i cell -> Array
@@ -901,137 +931,125 @@ func _glb_mesh(scene: PackedScene) -> Mesh:
 			stack.append(ch)
 	return null
 
+func _pick_tree_variant(p: Vector3) -> int:
+	# v0.7.4 habitat distribution: palms near lake/river, conifers
+	# toward the foothills rim, snags sparse, saplings scattered,
+	# jungle trio everywhere else. Indices match BLENDER_TREES.
+	var lake_d := Vector2(p.x - LAKE_C.x, p.z - LAKE_C.z).length() - LAKE_R
+	var river_d := absf((p.x - 6.0) * 0.83 - (p.z + 40.0) * 0.55)
+	var r := Vector2(p.x, p.z).length()
+	if rng.randf() < 0.04:
+		return 5 # dead snag, sparse
+	var near_water := lake_d < 34.0 or (river_d < 20.0 and p.z > -70.0 and p.z < 150.0)
+	if near_water and rng.randf() < 0.70:
+		return 4 # palm
+	if rng.randf() < clampf((r - 150.0) / 60.0, 0.0, 0.60):
+		return 3 # conifer, foothills
+	if rng.randf() < 0.09:
+		return 6 # sapling
+	var roll := rng.randf()
+	if roll < 0.42:
+		return 0 # broadleaf
+	if roll < 0.71:
+		return 1 # emergent
+	return 2 # buttress
+
 func _build_vegetation() -> void:
-	# --- Trees: trunk + two canopy layers, instanced ---
-	var tree_pos: Array = []
-	for i in 300:
-		tree_pos.append(_scatter_pos(8, 205, 4))
-	var trunk_mesh := CylinderMesh.new()
-	trunk_mesh.top_radius = 0.22
-	trunk_mesh.bottom_radius = 0.42
-	trunk_mesh.height = 5.2
-	trunk_mesh.radial_segments = 7
-	var canopy_mesh := SphereMesh.new()
-	canopy_mesh.radius = 2.6
-	canopy_mesh.height = 5.2
-	canopy_mesh.radial_segments = 10
-	canopy_mesh.rings = 6
-	var trunk_t: Array = []
-	var canopy_t: Array = []
-	var canopy_c: Array = []
-	var canopy2_t: Array = []
-	var canopy2_c: Array = []
-	var blender_t: Array = [[], [], []] # v0.7.3 per-variant transforms
-	for ti in tree_pos.size():
-		var p: Vector3 = tree_pos[ti]
-		if ti < BLENDER_TREE_COUNT:
-			# Blender tree: origin at trunk base, ~8-9.4m tall authored.
-			var variant := ti % 3
-			var bs := rng.randf_range(0.8, 1.4)
-			var byaw := rng.randf() * TAU
-			blender_t[variant].append(Transform3D(
-				Basis(Vector3.UP, byaw).scaled(Vector3(bs, bs, bs)),
-				Vector3(p.x, p.y - 0.3, p.z))) # sunk 0.3m, never floats
-			blender_tree_counts[variant] += 1
-			tree_debug.append({"x": p.x, "z": p.z, "bottom": p.y - 0.3})
-			colliders.append({"x": p.x, "z": p.z, "r": 0.5 * bs})
-			continue
-		var s := rng.randf_range(0.75, 1.65)
-		var sy := s * rng.randf_range(0.9, 1.3)
-		var yaw := rng.randf() * TAU
-		var tb := Basis(Vector3.UP, yaw).scaled(Vector3(s, sy, s))
-		# Trunk mesh is 5.2 tall: centre at half its scaled height, sunk 0.35m
-		# into the terrain so the base can never hover (v0.2.0 used 2.6*s while
-		# the Y scale was s*rand(0.9..1.3), floating short-scaled trunks).
-		var trunk_centre_y: float = p.y + 2.6 * sy - 0.35
-		trunk_t.append(Transform3D(tb, Vector3(p.x, trunk_centre_y, p.z)))
-		tree_debug.append({"x": p.x, "z": p.z, "bottom": trunk_centre_y - 2.6 * sy})
-		colliders.append({"x": p.x, "z": p.z, "r": 0.48 * s})
-		canopy_t.append(Transform3D(tb.scaled(Vector3(1.15, 0.72, 1.15)),
-			Vector3(p.x, p.y + 5.1 * sy, p.z)))
-		canopy2_t.append(Transform3D(tb.scaled(Vector3(0.72, 0.55, 0.72)),
-			Vector3(p.x + rng.randf_range(-1.2, 1.2), p.y + 6.5 * sy, p.z + rng.randf_range(-1.2, 1.2))))
-		var g := rng.randf_range(0.0, 1.0)
-		# v0.3.7: wider per-tree variation; lower layer deep/shadowed,
-		# upper layer lighter yellow-green (sunlit crown) for depth
-		# instead of flat bright-green lollipops.
-		canopy_c.append(Color(0.02 + g * 0.07, 0.13 + g * 0.15, 0.03 + g * 0.05))
-		canopy2_c.append(Color(0.06 + g * 0.11, 0.24 + g * 0.20, 0.05 + g * 0.06))
-	var trunk_mat := StandardMaterial3D.new()
-	trunk_mat.albedo_color = Color(0.21, 0.14, 0.09)
-	trunk_mat.roughness = 0.95
-	var canopy_mat := StandardMaterial3D.new()
-	canopy_mat.vertex_color_use_as_albedo = false
-	canopy_mat.albedo_color = Color(1, 1, 1)
-	canopy_mat.roughness = 0.92
-	# instance colors need material flag:
-	canopy_mat.vertex_color_use_as_albedo = true
-	_multimesh(trunk_mesh, trunk_mat, trunk_t)
-	_multimesh(canopy_mesh, canopy_mat, canopy_t, canopy_c)
-	_multimesh(canopy_mesh, canopy_mat, canopy2_t, canopy2_c, 0.0, false) # crown shadow off: lower canopy carries it
-	# v0.7.3 Blender trees: vertex colours carry trunk/canopy palette.
+	# v0.7.4 (Cat: "Blender trees/rocks full set"): ALL valley trees,
+	# rocks, ferns and bushes are Blender GLB variants via MultiMesh.
+	# Vertex colours carry the palette; instance colours are a subtle
+	# near-white tint variation. Grass tufts stay procedural (5-seg
+	# cones, cheapest cover; a GLB tuft would cost more tris/draws).
 	var blender_mat := StandardMaterial3D.new()
 	blender_mat.vertex_color_use_as_albedo = true
 	blender_mat.albedo_color = Color(1, 1, 1)
 	blender_mat.roughness = 0.92
-	for variant in 3:
+	blender_mat.cull_mode = BaseMaterial3D.CULL_DISABLED # ribbon fronds
+	# --- Trees: all 300 Blender variants, habitat-distributed ---
+	var tree_t: Array = [[], [], [], [], [], [], []]
+	var tree_c: Array = [[], [], [], [], [], [], []]
+	var collider_r := [0.5, 0.5, 0.55, 0.45, 0.4, 0.4, 0.22]
+	for i in 300:
+		var p := _scatter_pos(8, 205, 4)
+		var variant := _pick_tree_variant(p)
+		var bs := rng.randf_range(0.8, 1.4)
+		if variant == 6:
+			bs = rng.randf_range(0.9, 1.7) # sapling authored ~3m
+		elif variant == 4:
+			bs = rng.randf_range(0.85, 1.3)
+		tree_t[variant].append(Transform3D(
+			Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(bs, bs, bs)),
+			Vector3(p.x, p.y - 0.3, p.z))) # sunk 0.3m, never floats
+		var tint := rng.randf_range(0.82, 1.05)
+		tree_c[variant].append(Color(tint, tint * rng.randf_range(0.94, 1.04), tint * 0.92))
+		blender_tree_counts[variant] += 1
+		tree_debug.append({"x": p.x, "z": p.z, "bottom": p.y - 0.3})
+		colliders.append({"x": p.x, "z": p.z, "r": collider_r[variant] * bs})
+		if variant == 4:
+			var lake_d := Vector2(p.x - LAKE_C.x, p.z - LAKE_C.z).length() - LAKE_R
+			var river_d := absf((p.x - 6.0) * 0.83 - (p.z + 40.0) * 0.55)
+			palm_water_d.append(minf(lake_d, river_d))
+		elif variant == 3:
+			conifer_radii.append(Vector2(p.x, p.z).length())
+		elif variant <= 2:
+			jungle_radii.append(Vector2(p.x, p.z).length())
+	for variant in 7:
 		var mesh := _glb_mesh(BLENDER_TREES[variant])
-		if mesh != null and not (blender_t[variant] as Array).is_empty():
-			_multimesh(mesh, blender_mat, blender_t[variant])
-	# --- Palms near the lake shore ---
-	var palm_trunk_t: Array = []
-	var palm_top_t: Array = []
-	for i in 46:
-		var a := rng.randf() * TAU
-		var r := LAKE_R + rng.randf_range(3, 16)
-		var x := LAKE_C.x + cos(a) * r
-		var z := LAKE_C.z + sin(a) * r
-		var h := height_at(x, z)
-		if h < 0.2:
-			continue
-		var s := rng.randf_range(0.8, 1.25)
-		var lean := Basis(Vector3(cos(a), 0, sin(a)), rng.randf_range(0.08, 0.22))
-		palm_trunk_t.append(Transform3D(lean.scaled(Vector3(s, s, s)), Vector3(x, h + 2.45 * s, z)))
-		tree_debug.append({"x": x, "z": z, "bottom": h + 2.45 * s - 2.6 * s})
-		colliders.append({"x": x, "z": z, "r": 0.44 * s})
-		palm_top_t.append(Transform3D(Basis().scaled(Vector3(s * 1.5, s * 0.34, s * 1.5)),
-			Vector3(x + sin(a) * 0.8, h + 5.5 * s, z - cos(a) * 0.8)))
-	_multimesh(trunk_mesh, trunk_mat, palm_trunk_t)
-	var palm_c: Array = []
-	for i in palm_top_t.size():
-		var g := rng.randf_range(0.0, 1.0)
-		palm_c.append(Color(0.05 + g * 0.09, 0.22 + g * 0.19, 0.05 + g * 0.05))
-	_multimesh(canopy_mesh, canopy_mat, palm_top_t, palm_c, 0.0, false)
-	# --- Ferns (food) ---
-	var fern_mesh := SphereMesh.new()
-	fern_mesh.radius = 0.85
-	fern_mesh.height = 1.7
-	fern_mesh.radial_segments = 8
-	fern_mesh.rings = 5
-	var fern_mat := StandardMaterial3D.new()
-	fern_mat.albedo_color = Color(0.92, 0.98, 0.92) # instance colours carry the green
-	fern_mat.vertex_color_use_as_albedo = true
-	fern_mat.roughness = 0.9
-	fern_mm = MultiMesh.new()
-	fern_mm.transform_format = MultiMesh.TRANSFORM_3D
-	fern_mm.use_colors = true
-	fern_mm.mesh = fern_mesh
-	var fern_count := 200
-	fern_mm.instance_count = fern_count
-	for i in fern_count:
+		if mesh != null and not (tree_t[variant] as Array).is_empty():
+			_multimesh(mesh, blender_mat, tree_t[variant], tree_c[variant],
+				0.0, variant != 6) # sapling shadow off (perf)
+	# --- Edible ferns (food): 2 bright Blender variants, 100 each ---
+	# Bright yellow-green + arching fronds = readable as food; the
+	# dark teal wild fern below is decor only, never edible.
+	fern_mms = []
+	for variant in 2:
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.use_colors = true
+		mm.mesh = _glb_mesh(BLENDER_FERNS[variant])
+		mm.instance_count = 100
+		fern_mms.append(mm)
+		var mmi := MultiMeshInstance3D.new()
+		mmi.multimesh = mm
+		mmi.material_override = blender_mat
+		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mmi.visibility_range_end = 135.0
+		mmi.visibility_range_end_margin = 18.0
+		mmi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+		add_child(mmi)
+	var fern_slots := [0, 0]
+	for i in 200:
 		var p := _scatter_pos(6, 190, 2)
-		ferns.append({"pos": p, "amount": 1.0, "idx": i, "scale": rng.randf_range(0.8, 1.5)})
+		var variant := i % 2
+		ferns.append({"pos": p, "amount": 1.0, "idx": fern_slots[variant],
+			"mm": variant, "scale": rng.randf_range(0.85, 1.55),
+			"yaw": rng.randf() * TAU})
+		fern_slots[variant] += 1
 		_fern_transform(i)
-		fern_mm.set_instance_color(i, Color(0.07 + rng.randf() * 0.10, 0.34 + rng.randf() * 0.20, 0.09))
-	var fern_mmi := MultiMeshInstance3D.new()
-	fern_mmi.multimesh = fern_mm
-	fern_mmi.material_override = fern_mat
-	fern_mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	fern_mmi.visibility_range_end = 135.0
-	fern_mmi.visibility_range_end_margin = 18.0
-	fern_mmi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
-	add_child(fern_mmi)
-	# --- Grass tufts ---
+		var tint := rng.randf_range(0.88, 1.05)
+		(fern_mms[variant] as MultiMesh).set_instance_color(
+			int(ferns[i]["idx"]), Color(tint, tint, tint * 0.94))
+	# --- Decor: wild ferns + bushes (not food, no colliders) ---
+	var decor_sets := [[BLENDER_FERNS[2], 110, 0.75, 1.35, 150.0],
+		[BLENDER_BUSH, 65, 0.8, 1.8, 160.0]]
+	for set_i in decor_sets.size():
+		var cfg: Array = decor_sets[set_i]
+		var t: Array = []
+		var c: Array = []
+		for i in int(cfg[1]):
+			var p := _scatter_pos(6, 195, 2)
+			var s := rng.randf_range(float(cfg[2]), float(cfg[3]))
+			t.append(Transform3D(
+				Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(s, s, s)),
+				Vector3(p.x, p.y - 0.05, p.z)))
+			var tint := rng.randf_range(0.8, 1.05)
+			c.append(Color(tint, tint, tint * 0.95))
+		_multimesh(_glb_mesh(cfg[0]), blender_mat, t, c, float(cfg[4]), false)
+		if set_i == 0:
+			wild_fern_count = t.size()
+		else:
+			bush_count = t.size()
+	# --- Grass tufts (procedural, kept for perf) ---
 	var tuft_mesh := CylinderMesh.new()
 	tuft_mesh.top_radius = 0.02
 	tuft_mesh.bottom_radius = 0.34
@@ -1064,32 +1082,49 @@ func _build_vegetation() -> void:
 		tuft_c.append(Color(0.06 + g * 0.08, 0.19 + g * 0.13, 0.05 + g * 0.04))
 	var tufts := _multimesh(tuft_mesh, tuft_mat, tuft_t, tuft_c, 95.0, false)
 	tufts.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	# --- Rocks ---
-	var rock_mesh := SphereMesh.new()
-	rock_mesh.radius = 1.0
-	rock_mesh.height = 2.0
-	rock_mesh.radial_segments = 8
-	rock_mesh.rings = 5
-	var rock_mat := StandardMaterial3D.new()
-	rock_mat.albedo_color = Color(0.32, 0.30, 0.27)
-	rock_mat.roughness = 0.98
-	var rock_t: Array = []
+	# --- Rocks: 5 Blender variants replacing procedural spheres ---
+	var rock_t: Array = [[], [], [], [], []]
+	var rock_c: Array = [[], [], [], [], []]
+	var rock_collider_r := [0.85, 0.95, 1.0, 0.55, 0.85]
 	for i in 90:
 		var p := _scatter_pos(10, 205, -6)
 		var s := rng.randf_range(0.5, 2.6)
-		rock_t.append(Transform3D(
-			Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(s, s * rng.randf_range(0.45, 0.8), s)),
-			p + Vector3(0, 0.15 * s, 0)))
+		var roll := rng.randf()
+		var variant := 0
+		if roll >= 0.34 and roll < 0.56:
+			variant = 1 # cluster
+		elif roll >= 0.56 and roll < 0.74:
+			variant = 2 # slab
+		elif roll >= 0.74 and roll < 0.84:
+			variant = 3 # spire
+		elif roll >= 0.84:
+			variant = 4 # mossy
+		rock_t[variant].append(Transform3D(
+			Basis(Vector3.UP, rng.randf() * TAU)
+				.rotated(Vector3.RIGHT, rng.randf_range(-0.08, 0.08))
+				.scaled(Vector3(s, s * rng.randf_range(0.8, 1.15), s)),
+			Vector3(p.x, p.y - 0.12 * s, p.z)))
+		var tint := rng.randf_range(0.8, 1.08)
+		rock_c[variant].append(Color(tint, tint * 0.99, tint * 0.96))
+		blender_rock_counts[variant] += 1
+		rock_debug.append({"x": p.x, "z": p.z, "bottom": p.y - 0.12 * s})
 		if s > 0.9:
-			colliders.append({"x": p.x, "z": p.z, "r": 0.85 * s})
-	_multimesh(rock_mesh, rock_mat, rock_t, [], 240.0)
+			colliders.append({"x": p.x, "z": p.z, "r": rock_collider_r[variant] * s})
+	for variant in 5:
+		var mesh := _glb_mesh(BLENDER_ROCKS[variant])
+		if mesh != null and not (rock_t[variant] as Array).is_empty():
+			_multimesh(mesh, blender_mat, rock_t[variant], rock_c[variant],
+				240.0, variant != 2 and variant != 4) # slab/mossy shadow off
 	_build_collider_grid() # v0.7.0 spatial hash for _collide
 
 func _fern_transform(i: int) -> void:
 	var f: Dictionary = ferns[i]
 	var s: float = f["scale"] * (0.25 + 0.75 * float(f["amount"]))
-	fern_mm.set_instance_transform(i, Transform3D(
-		Basis().scaled(Vector3(s, s * 0.62, s)), f["pos"] + Vector3(0, 0.42 * s, 0)))
+	# v0.7.4: Blender fern, origin at base; shrink as it is eaten.
+	(fern_mms[int(f["mm"])] as MultiMesh).set_instance_transform(
+		int(f["idx"]), Transform3D(
+			Basis(Vector3.UP, float(f["yaw"])).scaled(Vector3(s, s, s)),
+			f["pos"] + Vector3(0, -0.03, 0)))
 
 func _build_mountains() -> void:
 	var mtn_mat := StandardMaterial3D.new()
@@ -2250,7 +2285,7 @@ func debug_state() -> Dictionary:
 		"started": started, "player_pos": player_pos, "hp": hp, "hunger": hunger,
 		"thirst": thirst, "growth": growth, "stage": stage_name(),
 		"wild_total": wild.size(), "counts": counts, "ferns": ferns.size(),
-		"day": day, "day_t": day_t, "version": "0.7.3",
+		"day": day, "day_t": day_t, "version": "0.7.4",
 		"player_species": player_species, "selected_species": selected_species,
 		"diet": P()["diet"], "meats": meats.size(),
 		"hp_max": hp_max(), "hunger_cap": hunger_cap(), "thirst_cap": thirst_cap(),
@@ -4937,16 +4972,70 @@ func debug_perf_checks() -> Dictionary:
 		"wild": wild.size(), "far_ai_staggered": far_count,
 		"version": debug_state()["version"]}
 
-## Verification v0.7.3: Blender pipeline — tree variants instanced in
-## the valley + rigged test critter clips play in Godot.
+## Verification v0.7.4: full Blender env set — 7 tree variants x300
+## habitat-distributed, 5 rock variants x90, edible/wild ferns,
+## bush, grounding, env tri budget, rigged critter clips.
+func _mesh_tris(mesh: Mesh) -> int:
+	if mesh == null or mesh.get_surface_count() == 0:
+		return 0
+	var arrays := mesh.surface_get_arrays(0)
+	var idx: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
+	if idx.size() > 0:
+		return int(idx.size() / 3.0)
+	var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	return int(verts.size() / 3.0)
+
+func _avg(values: Array) -> float:
+	if values.is_empty():
+		return -1.0
+	var total := 0.0
+	for v in values:
+		total += float(v)
+	return total / values.size()
+
 func debug_blender_checks() -> Dictionary:
-	var total := 0
+	var tree_total := 0
+	var tree_min := 999
 	for c in blender_tree_counts:
-		total += int(c)
+		tree_total += int(c)
+		tree_min = mini(tree_min, int(c))
+	var rock_total := 0
+	var rock_min := 999
+	for c in blender_rock_counts:
+		rock_total += int(c)
+		rock_min = mini(rock_min, int(c))
 	var mesh_ok: Array = []
-	for variant in 3:
+	var env_tris := 0
+	for variant in 7:
 		var mesh := _glb_mesh(BLENDER_TREES[variant])
 		mesh_ok.append(mesh != null and mesh.get_surface_count() > 0)
+		env_tris += _mesh_tris(mesh) * int(blender_tree_counts[variant])
+	for variant in 5:
+		var mesh := _glb_mesh(BLENDER_ROCKS[variant])
+		mesh_ok.append(mesh != null and mesh.get_surface_count() > 0)
+		env_tris += _mesh_tris(mesh) * int(blender_rock_counts[variant])
+	var fern_variant_counts := [0, 0]
+	for f in ferns:
+		fern_variant_counts[int(f["mm"])] += 1
+	for variant in 3:
+		var mesh := _glb_mesh(BLENDER_FERNS[variant])
+		mesh_ok.append(mesh != null and mesh.get_surface_count() > 0)
+		if variant < 2:
+			env_tris += _mesh_tris(mesh) * int(fern_variant_counts[variant])
+		else:
+			env_tris += _mesh_tris(mesh) * wild_fern_count
+	var bush_mesh := _glb_mesh(BLENDER_BUSH)
+	mesh_ok.append(bush_mesh != null and bush_mesh.get_surface_count() > 0)
+	env_tris += _mesh_tris(bush_mesh) * bush_count
+	env_tris += 2600 * 20 # procedural grass tufts (5-seg cones)
+	# Grounding: rock bases at/below terrain, never floating.
+	var rocks_floating := 0
+	for r in rock_debug:
+		if float(r["bottom"]) > height_at(float(r["x"]), float(r["z"])) + 0.01:
+			rocks_floating += 1
+	var palm_avg_water := _avg(palm_water_d)
+	var conifer_avg_r := _avg(conifer_radii)
+	var jungle_avg_r := _avg(jungle_radii)
 	# Rigged critter: instantiate hidden, find AnimationPlayer, play clips.
 	var critter: Node = BLENDER_CRITTER.instantiate()
 	critter.position = Vector3(0, -60, 0)
@@ -4972,13 +5061,26 @@ func debug_blender_checks() -> Dictionary:
 			ap.advance(0.1)
 			if ap.current_animation == clip:
 				played.append(clip)
-	var sane := total == BLENDER_TREE_COUNT \
-		and blender_tree_counts == [30, 30, 30] \
-		and mesh_ok == [true, true, true] \
+	var sane := tree_total == 300 and tree_min >= 5 \
+		and rock_total == 90 and rock_min >= 3 \
+		and ferns.size() == 200 and fern_variant_counts == [100, 100] \
+		and wild_fern_count == 110 and bush_count == 65 \
+		and mesh_ok.size() == 16 and not mesh_ok.has(false) \
+		and rocks_floating == 0 \
+		and palm_avg_water >= 0.0 and palm_avg_water < 26.0 \
+		and conifer_avg_r > jungle_avg_r \
+		and env_tris > 80000 and env_tris < 175000 \
 		and skeleton_found and ap != null \
 		and clips.has("Idle") and clips.has("Walk") \
 		and played.size() == clips.size() and clips.size() >= 2
-	return {"sane": sane, "blender_trees_total": total,
-		"per_variant": blender_tree_counts, "mesh_ok": mesh_ok,
+	return {"sane": sane, "blender_trees_total": tree_total,
+		"trees_per_variant": blender_tree_counts,
+		"rocks_total": rock_total, "rocks_per_variant": blender_rock_counts,
+		"edible_ferns": ferns.size(), "fern_variants": fern_variant_counts,
+		"wild_ferns": wild_fern_count, "bushes": bush_count,
+		"mesh_ok_count": mesh_ok.count(true), "rocks_floating": rocks_floating,
+		"palm_avg_water_dist": palm_avg_water,
+		"conifer_avg_radius": conifer_avg_r, "jungle_avg_radius": jungle_avg_r,
+		"env_tris_estimate": env_tris,
 		"critter_skeleton": skeleton_found, "critter_clips": clips,
 		"critter_played": played, "version": debug_state()["version"]}

@@ -11,9 +11,24 @@ watch the tree line — wild raptors hunt at dusk, trike herds defend their own,
 compys zigzag away, and your own kind (herd/flock/pack) stays close.
 4-minute day/night cycle with dawn gold, dusk orange, and moonlit nights.
 
-Version: v0.7.3
+Version: v0.7.4
 
 ## Changelog
+- v0.7.4 (2026-12-19, Cat picked "Blender trees/rocks full set"):
+  ALL 300 valley trees are Blender GLB variants (7: broadleaf 88,
+  emergent 59, buttress 35, conifer 53, palm 34, dead snag 13,
+  sapling 18; 92-276 tris each), habitat-distributed — palms near
+  lake/river (avg 17.8m to water), conifers toward foothills
+  (avg radius 186m vs jungle 133m), snags sparse. 90 rocks in
+  5 variants (boulder/cluster/slab/spire/mossy, 20-60 tris).
+  200 edible ferns in 2 bright yellow-green variants (readable as
+  food) + 110 dark-teal wild ferns and 65 bushes as decor.
+  Grass tufts stay procedural (cheapest cover). Colliders,
+  grounding and visibility culling preserved; sapling/slab/mossy
+  shadow-casting off for perf. Env ~155.5k tris / 17 MultiMesh
+  nodes (was ~140k / 11, but instances 3,702 -> 3,365 and the
+  extra decor is included). debug_blender_checks asserts counts,
+  habitat averages, grounding, tri budget, critter clips.
 - v0.7.3 (2026-12-19, Cat: "Install Blender + test pipeline"):
   Blender 4.5.2 LTS installed headless at ~/workspace/blender/
   (official mirror tarball; blender.org host 403s from this VM).
