@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://cmiaiwv2qbcp"
-path="res://.godot/imported/scales_large_albedo.png-876139191efcb4c296423b2457e1a0b6.ctex"
+uid="uid://dsk1c5hu5miag"
+path="res://.godot/imported/blood_splat.png-a6a270e2e3db57aed28a3daa408e553c.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://assets/textures/scales_large_albedo.png"
-dest_files=["res://.godot/imported/scales_large_albedo.png-876139191efcb4c296423b2457e1a0b6.ctex"]
+source_file="res://assets/textures/blood_splat.png"
+dest_files=["res://.godot/imported/blood_splat.png-a6a270e2e3db57aed28a3daa408e553c.ctex"]
 
 [params]
 
@@ -24,7 +24,7 @@ compress/rdo_quality_loss=0.0
 compress/hdr_compression=1
 compress/normal_map=0
 compress/channel_pack=0
-mipmaps/generate=true
+mipmaps/generate=false
 mipmaps/limit=-1
 mipmaps/preserve_alpha_test_coverage=false
 mipmaps/alpha_test_threshold=0.5

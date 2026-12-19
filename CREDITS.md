@@ -159,6 +159,23 @@ detail pattern those projects use, in body space, implemented
 originally. Quaternius (CC0) and Polyfork (CC BY 4.0) model credits
 above unchanged; models unmodified, surfacing applied at runtime.
 
+## Dinosaur hide overhaul (v0.7.7)
+
+Hide textures (assets/textures/hide_*.png, blood_splat.png) are
+original work generated procedurally in Blender Python
+(~/workspace/blender/scripts/build_hide.py): jittered-Voronoi
+pebbly tubercle skin with wrinkle creases and mottling, replacing
+the v0.7.5/v0.7.6 shield-plate scales that read as knitwear then
+cobblestone on device. GitHub/CC0 candidates re-evaluated:
+Poly Haven and ambientCG publish CC0 PBR sets (leather/hide among
+them; license-clean), but photographic hide detail clashes with
+the low-poly art family, the dino GLBs have no UVs, and triplanar
+photo detail at phone scale reads as noise; Godot triplanar/
+procedural-material projects (mFieldHouses/GodotCompositeMaterial,
+unfinished; hex-detiling, ~85MiB atlas) remain poor fits. Adopted:
+none — standard body-space triplanar detail pattern, original
+procedural bake. Model credits above unchanged.
+
 ## Everything else
 
 World, terrain, vegetation, code and audio-free systems are original

@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://bx7saoyiq3mp4"
-path="res://.godot/imported/scales_large_rough.png-9d3782373a19aa2ea9bf00856ed53a26.ctex"
+uid="uid://ctd6dhft5q0ic"
+path="res://.godot/imported/hide_fine_rough.png-ead7d6ecca058ddf195f129b37ffdc65.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://assets/textures/scales_large_rough.png"
-dest_files=["res://.godot/imported/scales_large_rough.png-9d3782373a19aa2ea9bf00856ed53a26.ctex"]
+source_file="res://assets/textures/hide_fine_rough.png"
+dest_files=["res://.godot/imported/hide_fine_rough.png-ead7d6ecca058ddf195f129b37ffdc65.ctex"]
 
 [params]
 
@@ -24,7 +24,7 @@ compress/rdo_quality_loss=0.0
 compress/hdr_compression=1
 compress/normal_map=0
 compress/channel_pack=0
-mipmaps/generate=true
+mipmaps/generate=false
 mipmaps/limit=-1
 mipmaps/preserve_alpha_test_coverage=false
 mipmaps/alpha_test_threshold=0.5

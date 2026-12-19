@@ -100,19 +100,20 @@ static func build(species: String, tint_variation: bool = false) -> Dictionary:
 ## basis, normalised by growth scale. Pattern sticks to the animal,
 ## never swims with world movement, and needs no re-export — rigs and
 ## clips are untouched, only surface materials are replaced.
-## Scale textures are Blender-generated (~/workspace/blender/scripts/
-## build_scales.py): overlapping shield scales, albedo detail RGB +
-## height in alpha (derivative bump), roughness map. Large variant
-## (4x4/tile) Para/Trike, small (7x7) Raptor/Compy, 256px + mips.
-## v0.7.6 (Cat phone screenshots: v0.7.5 read as knitted/brick):
-## scales ~2.5x larger on the body, per-cell jitter + domain warp in
-## the bake, low contrast, subtle bump, region density (finer legs/
-## head, larger flanks), distance detail fade, patterns toned.
+## Hide textures are Blender-generated (~/workspace/blender/scripts/
+## build_hide.py): fine pebbly tubercle skin (jittered Voronoi cells,
+## shallow grooves, wrinkle creases, mottling), albedo detail RGB +
+## height in alpha (derivative bump), roughness map, 512px + mips.
+## hide_coarse (34 cells/tile) Para/Trike ~3cm tubercles, hide_fine
+## (46/tile) Raptor/Compy ~1.5-2cm. v0.7.5 shield scales read as
+## knitwear and v0.7.6 larger plates as cobblestone/turtle shell on
+## Cat's phone — real hide detail is FINE and LOW contrast, visible
+## close, melting to tone at distance; pattern is pigment, not plates.
 const SCALE_TEX := {
-	"large_albedo": preload("res://assets/textures/scales_large_albedo.png"),
-	"large_rough": preload("res://assets/textures/scales_large_rough.png"),
-	"small_albedo": preload("res://assets/textures/scales_small_albedo.png"),
-	"small_rough": preload("res://assets/textures/scales_small_rough.png"),
+	"coarse_albedo": preload("res://assets/textures/hide_coarse_albedo.png"),
+	"coarse_rough": preload("res://assets/textures/hide_coarse_rough.png"),
+	"fine_albedo": preload("res://assets/textures/hide_fine_albedo.png"),
+	"fine_rough": preload("res://assets/textures/hide_fine_rough.png"),
 }
 const SKIN_SHADER := """
 shader_type spatial;
@@ -173,9 +174,9 @@ void fragment() {
 	blend /= max(blend.x + blend.y + blend.z, 0.0001);
 	float up_n0 = clamp(bpos.y / body_h, 0.0, 1.0);
 	float along0 = bpos.z / body_len;
-	// Region density: finer scales on legs/head, larger plates on flank.
-	float density = 0.85 + 0.45 * smoothstep(0.35, 0.05, up_n0)
-		+ 0.30 * smoothstep(0.18, 0.38, along0);
+	// Region density: finer tubercles on legs/head, flank at base size.
+	float density = 1.0 + 0.30 * smoothstep(0.35, 0.05, up_n0)
+		+ 0.20 * smoothstep(0.18, 0.38, along0);
 	vec3 tp = bpos * scale_freq * density;
 	vec4 detail = tri_sample(scale_albedo, tp, blend);
 	float rough = tri_sample(scale_rough, tp, blend).r;
@@ -185,7 +186,8 @@ void fragment() {
 	float dorsal_m = smoothstep(0.45, 0.95, up_n) * smoothstep(-0.25, 0.45, bnormal.y);
 	float belly_m = smoothstep(0.42, 0.08, up_n) * smoothstep(0.35, -0.35, bnormal.y);
 	vec3 col = base_color.rgb;
-	if (use_vcolor > 0.5) { col *= vcolor.rgb * 1.35; }
+	if (use_vcolor > 0.5) { float lum = dot(vcolor.rgb, vec3(0.333));
+		col *= mix(vcolor.rgb, vec3(lum), 0.45) * 1.15; }
 	col = mix(col, dorsal_color.rgb, dorsal_m * 0.75);
 	col = mix(col, belly_color.rgb, belly_m * 0.72);
 	float flank_m = smoothstep(0.35, 0.75, abs(bnormal.x))
@@ -193,39 +195,39 @@ void fragment() {
 	if (pattern == 1) { // Para: flank stripes sweeping toward the tail
 		float s = sin(along_n * 26.0 + up_n * 5.0 + vnoise(bpos.zy * 1.5) * 2.0);
 		float stripe = smoothstep(0.15, 0.75, s) * flank_m;
-		col = mix(col, dorsal_color.rgb * 0.88, stripe * 0.34 * pattern_strength);
+		col = mix(col, dorsal_color.rgb * 0.88, stripe * 0.26 * pattern_strength);
 		float crest_line = smoothstep(0.86, 1.0, up_n) * smoothstep(0.0, 0.25, along_n);
-		col = mix(col, accent_color.rgb, crest_line * 0.35 * pattern_strength);
+		col = mix(col, accent_color.rgb, crest_line * 0.30 * pattern_strength);
 	} else if (pattern == 2) { // Trike: frill rings + rust blotches
 		float head_m = smoothstep(0.16, 0.30, along_n) * smoothstep(0.25, 0.5, up_n);
 		float ring_d = length(vec2(bpos.x, bpos.y - body_h * 0.62));
 		float rings = smoothstep(0.1, 0.8, sin(ring_d * 10.0 + vnoise(bpos.xy * 2.0) * 1.5)) * head_m;
-		col = mix(col, accent_color.rgb, rings * 0.14 * pattern_strength);
+		col = mix(col, accent_color.rgb, rings * 0.10 * pattern_strength);
 		float blotch = smoothstep(0.55, 0.80, vnoise(bpos.zy * 1.1 + 4.0)) * flank_m;
-		col = mix(col, accent_color.rgb * 0.9, blotch * 0.12 * pattern_strength);
+		col = mix(col, accent_color.rgb * 0.9, blotch * 0.10 * pattern_strength);
 	} else if (pattern == 3) { // Raptor: dorsal stripe + tail banding
-		float stripe = smoothstep(0.38, 0.10, abs(bpos.x) / body_len)
+		float stripe = smoothstep(0.30, 0.10, abs(bpos.x))
 			* smoothstep(0.50, 0.85, up_n) * smoothstep(-0.1, 0.4, bnormal.y);
-		col = mix(col, dorsal_color.rgb, stripe * 0.92 * pattern_strength);
+		col = mix(col, dorsal_color.rgb, stripe * 0.75 * pattern_strength);
 		float tail_m = smoothstep(-0.16, -0.30, along_n);
 		float bands = smoothstep(0.0, 0.7, sin(along_n * 34.0)) * tail_m;
-		col = mix(col, dorsal_color.rgb, bands * 0.42 * pattern_strength);
+		col = mix(col, dorsal_color.rgb, bands * 0.30 * pattern_strength);
 		float flank_line = smoothstep(0.05, 0.015, abs(up_n - 0.52)) * flank_m;
-		col = mix(col, accent_color.rgb, flank_line * 0.20 * pattern_strength);
+		col = mix(col, accent_color.rgb, flank_line * 0.14 * pattern_strength);
 	} else if (pattern == 4) { // Compy: dappled spots
 		float spots = smoothstep(0.60, 0.74, vnoise(vec2(along_n * 14.0, up_n * 7.0) + bpos.x * 3.0));
-		col = mix(col, accent_color.rgb, spots * (flank_m + dorsal_m * 0.6) * 0.34 * pattern_strength);
+		col = mix(col, accent_color.rgb, spots * (flank_m + dorsal_m * 0.6) * 0.26 * pattern_strength);
 	}
 	// Two-octave macro mottling: breaks tiling, flanks never read flat.
-	col *= 0.90 + vnoise(bpos.zy * 0.55 + bpos.x * 0.7) * 0.13
-		+ vnoise(bpos.zy * 2.3 + 7.0) * 0.07;
+	col *= 0.88 + vnoise(bpos.zy * 0.55 + bpos.x * 0.7) * 0.16
+		+ vnoise(bpos.zy * 2.3 + 7.0) * 0.08;
 	// Scale detail multiply; fades with distance (no shimmer/knit far).
-	float dist_fade = mix(1.0, 0.35, smoothstep(14.0, 34.0, length(VERTEX)));
-	vec3 detail_mul = mix(vec3(1.0), detail.rgb * 1.12,
+	float dist_fade = mix(1.0, 0.15, smoothstep(10.0, 26.0, length(VERTEX)));
+	vec3 detail_mul = mix(vec3(1.0), detail.rgb,
 		detail_strength * dist_fade);
 	ALBEDO = col * detail_mul;
 	ROUGHNESS = clamp(rough * rough_base + belly_m * 0.12, 0.3, 1.0);
-	SPECULAR = 0.38;
+	SPECULAR = 0.25;
 	// Derivative bump from scale height (alpha): relief without tangents.
 	float hgt = detail.a;
 	vec3 dpx = dFdx(VERTEX); vec3 dpy = dFdy(VERTEX);
@@ -243,32 +245,32 @@ void fragment() {
 ## and per-material-name palettes (material names from the GLBs).
 ## Colours are sRGB hex; converted to linear when set as uniforms.
 const SURFACE := {
-	"para": {"len": 4.6, "h": 2.6, "basis": 45.0, "variant": "large",
-		"freq": 0.95, "bump": 0.07, "pattern": 1,
+	"para": {"len": 4.6, "h": 2.6, "basis": 45.0, "variant": "coarse",
+		"freq": 0.90, "bump": 0.028, "pattern": 1,
 		"mats": {
-			"Green": {"base": "7f9663", "dorsal": "55703a", "belly": "e3e4bc", "accent": "c07a3e", "str": 1.0},
-			"LightYellow": {"base": "a4bf78", "dorsal": "55703a", "belly": "e8e9c6", "accent": "c07a3e", "str": 0.7},
-			"LightGreen": {"base": "c2d198", "dorsal": "87a75c", "belly": "eef0d0", "accent": "c07a3e", "str": 0.45},
-			"Red": {"base": "c07a3e", "dorsal": "9a622e", "belly": "d9a05e", "accent": "7d4a24", "str": 0.0, "rough": 0.8, "pattern": 0},
+			"Green": {"base": "77875c", "dorsal": "4c5c38", "belly": "d8d6b4", "accent": "96714c", "str": 1.0},
+			"LightYellow": {"base": "93a06e", "dorsal": "4c5c38", "belly": "dedbb8", "accent": "96714c", "str": 0.7},
+			"LightGreen": {"base": "aeb894", "dorsal": "7d8f5a", "belly": "e2e0c2", "accent": "96714c", "str": 0.45},
+			"Red": {"base": "8f6242", "detail": 0.35, "dorsal": "8a5a34", "belly": "c08d55", "accent": "6f4526", "str": 0.0, "rough": 0.8, "pattern": 0},
 		}},
-	"trike": {"len": 4.8, "h": 1.9, "basis": 60.0, "variant": "large",
-		"freq": 1.05, "bump": 0.08, "pattern": 2,
+	"trike": {"len": 4.8, "h": 1.9, "basis": 60.0, "variant": "coarse",
+		"freq": 1.05, "bump": 0.025, "pattern": 2,
 		"mats": {
-			"Purple": {"base": "9a8266", "dorsal": "74604a", "belly": "dcc9a4", "accent": "8a6a52", "str": 1.0},
-			"LightBrown": {"base": "b39d74", "dorsal": "8a7554", "belly": "e6d6b4", "accent": "8a6a52", "str": 0.7},
-			"Brown": {"base": "f0e4c8", "dorsal": "d3bf9a", "belly": "f7efdc", "accent": "8a6a52", "str": 0.0, "rough": 0.7, "pattern": 0},
+			"Purple": {"base": "94836a", "dorsal": "6f6049", "belly": "cfc0a2", "accent": "77644e", "str": 1.0},
+			"LightBrown": {"base": "a08e70", "dorsal": "77684e", "belly": "d8c8a8", "accent": "77644e", "str": 0.7},
+			"Brown": {"base": "ddd2b8", "dorsal": "bfb096", "belly": "e9e0ca", "accent": "77644e", "str": 0.0, "rough": 0.7, "pattern": 0, "detail": 0.3},
 		}},
-	"raptor": {"len": 3.4, "h": 1.7, "basis": 31.0, "variant": "small",
-		"freq": 1.5, "bump": 0.06, "pattern": 3,
+	"raptor": {"len": 3.4, "h": 1.7, "basis": 31.0, "variant": "fine",
+		"freq": 1.15, "bump": 0.022, "pattern": 3,
 		"mats": {
-			"Brown": {"base": "8a7156", "dorsal": "463322", "belly": "ddd0b2", "accent": "9a5a3c", "str": 1.0},
-			"LightBrown": {"base": "a8895f", "dorsal": "5c4630", "belly": "e2d4b4", "accent": "9a5a3c", "str": 0.7},
-			"Black": {"base": "3a302a", "dorsal": "2a211d", "belly": "5c4c42", "accent": "b35f38", "str": 0.0, "rough": 0.65, "pattern": 0},
+			"Brown": {"base": "87755f", "dorsal": "4a3d31", "belly": "d6c9ac", "accent": "8a5f45", "str": 1.0},
+			"LightBrown": {"base": "96836a", "dorsal": "554636", "belly": "dbceae", "accent": "8a5f45", "str": 0.7},
+			"Black": {"base": "3a302a", "dorsal": "2a211d", "belly": "5c4c42", "accent": "8a5f45", "str": 0.0, "rough": 0.65, "pattern": 0, "detail": 0.3},
 		}},
-	"compy": {"len": 1.9, "h": 0.95, "basis": 1.44, "variant": "small",
-		"freq": 2.2, "bump": 0.05, "pattern": 4,
+	"compy": {"len": 1.9, "h": 0.95, "basis": 1.44, "variant": "fine",
+		"freq": 1.55, "bump": 0.025, "pattern": 4,
 		"mats": {
-			"_default": {"base": "cdd6ae", "dorsal": "74854e", "belly": "f0ead0", "accent": "5c6b3a", "str": 1.0, "vcolor": 1.0},
+			"_default": {"base": "aeb28c", "dorsal": "6a7748", "belly": "e6dfc2", "accent": "55613a", "str": 1.0, "vcolor": 1.0},
 		}},
 }
 
@@ -313,8 +315,8 @@ static func _surface(mi: MeshInstance3D, species: String, variation: bool) -> vo
 		m.set_shader_parameter("vertex_scale", float(cfg["basis"]))
 		m.set_shader_parameter("axis_mode", 1 if species == "compy" else 0)
 		m.set_shader_parameter("scale_freq", float(cfg["freq"]))
-		m.set_shader_parameter("bump_strength", float(cfg["bump"]))
-		m.set_shader_parameter("detail_strength", 0.55)
+		m.set_shader_parameter("bump_strength", float(cfg["bump"]) * float(pal.get("detail", 0.9)) / 0.9)
+		m.set_shader_parameter("detail_strength", float(pal.get("detail", 0.9)))
 		m.set_shader_parameter("rough_base", float(pal.get("rough", 1.0)))
 		m.set_shader_parameter("use_vcolor", float(pal.get("vcolor", 0.0)))
 		m.set_shader_parameter("flash", 0.0)

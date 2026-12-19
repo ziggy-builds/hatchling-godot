@@ -11,9 +11,27 @@ watch the tree line — wild raptors hunt at dusk, trike herds defend their own,
 compys zigzag away, and your own kind (herd/flock/pack) stays close.
 4-minute day/night cycle with dawn gold, dusk orange, and moonlit nights.
 
-Version: v0.7.6
+Version: v0.7.7
 
 ## Changelog
+- v0.7.7 (2026-12-19, Cat v0.7.6 screenshots: "Still looks weird.
+  Use blender and Github to fix with realistic appearance and
+  textures"): realistic hide overhaul. Shield-plate scales read as
+  cobblestone/turtle shell, so the scale language changed entirely:
+  Blender-baked fine pebbly tubercle skin (build_hide.py, jittered
+  Voronoi cells + shallow grooves + wrinkle creases + mottling,
+  512px; hide_coarse 34 cells/tile Para/Trike ~3cm tubercles,
+  hide_fine 46/tile Raptor/Compy ~1.5-2cm), very low contrast,
+  bump 0.022-0.028, detail fades by 26m. Species palettes
+  desaturated to realistic tones (Trike grey-brown/olive, ivory-grey
+  horns; Raptor grey-brown, darker back, pale belly, dorsal stripe
+  narrowed to a true stripe; Para olive-grey; Compy sandy olive,
+  vertex colours desaturated). Patterns are pigment only, softened.
+  Blood trail drops are now 0.14-0.20m deep-red irregular alpha
+  splats (Blender-baked splat texture, no disc/stepping-stone
+  silhouette). GitHub/CC0 candidates re-evaluated (CREDITS.md):
+  photo hide textures clash with low-poly family + no UVs;
+  procedural bake adopted. Renders: devtests/shots/hatch77-*.png.
 - v0.7.6 (2026-12-19, Cat phone screenshots + "Fix the skins"):
   v0.7.5 scales read as knitted/brick courses on device. Re-baked
   in Blender: larger irregular shield scales (large 4x4, small 7x7

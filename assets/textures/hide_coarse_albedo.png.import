@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://u4ne6ws3jcl5"
-path="res://.godot/imported/scales_small_rough.png-47d0912a626da1a8db400aedc98e41fa.ctex"
+uid="uid://c4vgfpen5exat"
+path="res://.godot/imported/hide_coarse_albedo.png-56ce1e810d7fe8202e84f6fa04e356d1.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://assets/textures/scales_small_rough.png"
-dest_files=["res://.godot/imported/scales_small_rough.png-47d0912a626da1a8db400aedc98e41fa.ctex"]
+source_file="res://assets/textures/hide_coarse_albedo.png"
+dest_files=["res://.godot/imported/hide_coarse_albedo.png-56ce1e810d7fe8202e84f6fa04e356d1.ctex"]
 
 [params]
 
@@ -24,7 +24,7 @@ compress/rdo_quality_loss=0.0
 compress/hdr_compression=1
 compress/normal_map=0
 compress/channel_pack=0
-mipmaps/generate=true
+mipmaps/generate=false
 mipmaps/limit=-1
 mipmaps/preserve_alpha_test_coverage=false
 mipmaps/alpha_test_threshold=0.5

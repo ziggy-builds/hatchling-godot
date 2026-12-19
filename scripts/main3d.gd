@@ -1,5 +1,10 @@
 extends Node3D
-## HATCHLING — Godot 3D (v0.7.6).
+## HATCHLING — Godot 3D (v0.7.7).
+## v0.7.7 (Cat screenshots v0.7.6: "Still looks weird" — shield
+## plates read as cobblestone): realistic hide overhaul. Blender
+## pebbly-tubercle textures (build_hide.py, fine/coarse 512px),
+## desaturated species palettes, pigment-only patterns, blood
+## trail drops are small deep-red alpha splats (no disc silhouette).
 ## v0.7.5 (Cat, lead surfacing artist: Blender + GitHub skin upgrade):
 ## dinosaur surfacing — Blender-generated reptile scale textures
 ## (assets/textures/scales_*, 256px) applied triplanar in body space
@@ -75,6 +80,7 @@ const DinoFactory := preload("res://scripts/dino_factory.gd")
 const DinoModel := preload("res://scripts/dino_model.gd")
 const Species := preload("res://scripts/species.gd") # v0.3.2 stat table
 const Overlay := preload("res://scripts/overlay3d.gd") # v0.3.4 responsive layout
+const BLOOD_SPLAT := preload("res://assets/textures/blood_splat.png") # v0.7.7
 
 const WORLD_R := 195.0
 const LAKE_C := Vector3(-18, 0, -105)
@@ -1525,37 +1531,36 @@ func _apply_bleed_player(atk: Dictionary, attacker_species: String, force: bool 
 	_show_toast("You're bleeding! Rest (REST button) to stop it")
 	return true
 
-## Stylized blood-trail drop: pooled small dark irregular splat
-## (<=0.35m across, v0.7.6 — was up to 1.45m bright red plates in
-## Cat's screenshot), fades in 25s.
+## Blood-trail drop: pooled alpha-splat quad (Blender-baked irregular
+## splat texture, deep red), 0.12-0.20m across — v0.7.6 sphere drops
+## still read as brown stepping-stones in Cat's screenshot. 25s fade.
 func _spawn_blood_drop(pos: Vector3, severity: int = 1) -> void:
 	var node: MeshInstance3D = null
 	if not blood_pool.is_empty():
 		node = blood_pool.pop_back()
 	elif blood_drops.size() < 70:
 		node = MeshInstance3D.new()
-		var sm := SphereMesh.new()
-		sm.radius = 0.5
-		sm.height = 1.0
-		sm.radial_segments = 10
-		sm.rings = 4
-		node.mesh = sm
+		var qm := QuadMesh.new()
+		qm.size = Vector2(1.0, 1.0)
+		qm.orientation = QuadMesh.FACE_Y
+		node.mesh = qm
 		var mat := StandardMaterial3D.new()
-		mat.albedo_color = Color(0.30, 0.045, 0.04, 0.55)
+		mat.albedo_texture = BLOOD_SPLAT
 		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		mat.roughness = 0.35
+		mat.roughness = 0.25
+		mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 		node.material_override = mat
 		add_child(node)
 	else:
 		var old: Dictionary = blood_drops.pop_front()
 		node = old["node"]
-	var scl := 0.15 + 0.045 * float(severity) # diameter <=0.34m
+	var scl := 0.11 + 0.03 * float(severity) # splat 0.14-0.20m across
 	node.visible = true
 	node.rotation.y = rng.randf() * TAU
-	node.scale = Vector3(scl * rng.randf_range(0.75, 1.15), 0.035,
-		scl * rng.randf_range(0.6, 0.95))
-	node.position = Vector3(pos.x + rng.randf_range(-0.4, 0.4),
-		height_at(pos.x, pos.z) + 0.06, pos.z + rng.randf_range(-0.4, 0.4))
+	node.scale = Vector3(scl * rng.randf_range(0.8, 1.15), 1.0,
+		scl * rng.randf_range(0.7, 1.0))
+	node.position = Vector3(pos.x + rng.randf_range(-0.3, 0.3),
+		height_at(pos.x, pos.z) + 0.03, pos.z + rng.randf_range(-0.3, 0.3))
 	blood_drops.append({"pos": node.position, "t": 25.0, "node": node})
 
 func _update_blood_drops(delta: float) -> void:
@@ -2296,7 +2301,7 @@ func debug_state() -> Dictionary:
 		"started": started, "player_pos": player_pos, "hp": hp, "hunger": hunger,
 		"thirst": thirst, "growth": growth, "stage": stage_name(),
 		"wild_total": wild.size(), "counts": counts, "ferns": ferns.size(),
-		"day": day, "day_t": day_t, "version": "0.7.6",
+		"day": day, "day_t": day_t, "version": "0.7.7",
 		"player_species": player_species, "selected_species": selected_species,
 		"diet": P()["diet"], "meats": meats.size(),
 		"hp_max": hp_max(), "hunger_cap": hunger_cap(), "thirst_cap": thirst_cap(),
@@ -5097,7 +5102,7 @@ func debug_blender_checks() -> Dictionary:
 		"critter_played": played, "version": debug_state()["version"]}
 
 
-## Verification v0.7.5/v0.7.6: surfacing — every species model carries the
+## Verification v0.7.5-v0.7.7: surfacing — every species model carries the
 ## skin ShaderMaterial on all surfaces with scale textures + pattern
 ## uniforms, clips intact, hit-flash uniform toggles. Models kept
 ## alive (freeing GLB instances trips dummy-renderer errors).
@@ -5133,8 +5138,8 @@ func debug_surfacing_checks() -> Dictionary:
 			var mm := (mi2 as MeshInstance3D).get_surface_override_material(0)
 			if mm is ShaderMaterial:
 				var sm2 := mm as ShaderMaterial
-				if float(sm2.get_shader_parameter("scale_freq")) > 2.2 \
-						or float(sm2.get_shader_parameter("bump_strength")) > 0.08:
+				if float(sm2.get_shader_parameter("scale_freq")) > 1.6 \
+						or float(sm2.get_shader_parameter("bump_strength")) > 0.045:
 					freq_ok = false
 		var flash_on := 0.0
 		var first_mesh: MeshInstance3D = parts["meshes"][0]
