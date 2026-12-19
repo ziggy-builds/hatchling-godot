@@ -47,6 +47,7 @@ static func build(species: String, tint_variation: bool = false) -> Dictionary:
 		parts["blend"] = {"idle": 1.0, "walk": 0.0, "run": 0.0}
 		parts["blend_speed"] = 0.0
 		parts["meshes"] = []
+		parts["face"] = {"meshes": 0, "features": 0, "bone": ""}
 		parts["flash_t"] = 0.0
 		parts["procedural"] = true
 		return parts
@@ -56,6 +57,7 @@ static func build(species: String, tint_variation: bool = false) -> Dictionary:
 	inner.rotation.y = PI # pack faces +Z; game convention is -Z
 	root.add_child(inner)
 	var ap: AnimationPlayer = null
+	var skeleton: Skeleton3D = null
 	var stack: Array = [inner]
 	while not stack.is_empty():
 		var n: Node = stack.pop_back()
@@ -63,6 +65,8 @@ static func build(species: String, tint_variation: bool = false) -> Dictionary:
 			stack.append(c)
 		if n is AnimationPlayer:
 			ap = n
+		elif n is Skeleton3D:
+			skeleton = n
 		elif n is MeshInstance3D:
 			var mi := n as MeshInstance3D
 			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
@@ -85,8 +89,9 @@ static func build(species: String, tint_variation: bool = false) -> Dictionary:
 			clips["attack"] = clips["run"]
 		if not clips.has("death") and clips.has("idle"):
 			clips["death"] = clips["idle"]
+	var face := _attach_face(skeleton, species)
 	return {
-		"root": root, "body": inner, "species": species,
+		"root": root, "body": inner, "species": species, "face": face,
 		"base_scale": float(BASE_SCALE[species]), "anim": ap,
 		"clips": clips, "current": "", "acc": 0.0, "procedural": false,
 		# v0.6.0: locomotion blend state + hit-flash meshes.
@@ -124,7 +129,7 @@ uniform vec4 base_color = vec4(0.4, 0.45, 0.3, 1.0);
 uniform vec4 dorsal_color = vec4(0.25, 0.32, 0.18, 1.0);
 uniform vec4 belly_color = vec4(0.85, 0.84, 0.68, 1.0);
 uniform vec4 accent_color = vec4(0.65, 0.35, 0.15, 1.0);
-uniform int pattern = 0; // 0 none, 1 flank stripes, 2 frill rings, 3 dorsal+tail bands, 4 spots
+uniform int pattern = 0; // 0 none, 1 flank stripes, 2 frill rings, 3 dorsal+tail bands, 4 spots, 5 horn/crest gradient
 uniform float pattern_strength = 1.0;
 uniform float body_len = 4.0;
 uniform float body_h = 2.0;
@@ -190,6 +195,7 @@ void fragment() {
 		col *= mix(vcolor.rgb, vec3(lum), 0.45) * 1.15; }
 	col = mix(col, dorsal_color.rgb, dorsal_m * 0.75);
 	col = mix(col, belly_color.rgb, belly_m * 0.72);
+	float detail_k = 1.0; // v0.7.8: frill/head detail reduction (crackle)
 	float flank_m = smoothstep(0.35, 0.75, abs(bnormal.x))
 		* smoothstep(0.08, 0.3, up_n) * smoothstep(0.95, 0.6, up_n);
 	if (pattern == 1) { // Para: flank stripes sweeping toward the tail
@@ -202,7 +208,8 @@ void fragment() {
 		float head_m = smoothstep(0.16, 0.30, along_n) * smoothstep(0.25, 0.5, up_n);
 		float ring_d = length(vec2(bpos.x, bpos.y - body_h * 0.62));
 		float rings = smoothstep(0.1, 0.8, sin(ring_d * 10.0 + vnoise(bpos.xy * 2.0) * 1.5)) * head_m;
-		col = mix(col, accent_color.rgb, rings * 0.10 * pattern_strength);
+		col = mix(col, accent_color.rgb, rings * 0.07 * pattern_strength);
+		detail_k = 1.0 - head_m * 0.82; // frill reads smooth, no crackle
 		float blotch = smoothstep(0.55, 0.80, vnoise(bpos.zy * 1.1 + 4.0)) * flank_m;
 		col = mix(col, accent_color.rgb * 0.9, blotch * 0.10 * pattern_strength);
 	} else if (pattern == 3) { // Raptor: dorsal stripe + tail banding
@@ -214,17 +221,25 @@ void fragment() {
 		col = mix(col, dorsal_color.rgb, bands * 0.30 * pattern_strength);
 		float flank_line = smoothstep(0.05, 0.015, abs(up_n - 0.52)) * flank_m;
 		col = mix(col, accent_color.rgb, flank_line * 0.14 * pattern_strength);
+	} else if (pattern == 5) { // Horns/crest/beak: dark base -> pale tip
+		float grad = smoothstep(0.52, 1.05, up_n + along_n * 0.45);
+		col = mix(dorsal_color.rgb, belly_color.rgb, grad);
+		float beak_m = smoothstep(0.22, 0.38, along_n) * smoothstep(0.52, 0.24, up_n);
+		col = mix(col, accent_color.rgb, beak_m * 0.38);
 	} else if (pattern == 4) { // Compy: dappled spots
 		float spots = smoothstep(0.60, 0.74, vnoise(vec2(along_n * 14.0, up_n * 7.0) + bpos.x * 3.0));
 		col = mix(col, accent_color.rgb, spots * (flank_m + dorsal_m * 0.6) * 0.26 * pattern_strength);
 	}
+	// Jaw shading: lower head falls into soft shadow (v0.7.8 faces).
+	float jaw_m = smoothstep(0.14, 0.32, along_n) * smoothstep(0.50, 0.20, up_n);
+	col *= 1.0 - jaw_m * 0.14;
 	// Two-octave macro mottling: breaks tiling, flanks never read flat.
 	col *= 0.88 + vnoise(bpos.zy * 0.55 + bpos.x * 0.7) * 0.16
 		+ vnoise(bpos.zy * 2.3 + 7.0) * 0.08;
 	// Scale detail multiply; fades with distance (no shimmer/knit far).
 	float dist_fade = mix(1.0, 0.15, smoothstep(10.0, 26.0, length(VERTEX)));
 	vec3 detail_mul = mix(vec3(1.0), detail.rgb,
-		detail_strength * dist_fade);
+		detail_strength * dist_fade * detail_k);
 	ALBEDO = col * detail_mul;
 	ROUGHNESS = clamp(rough * rough_base + belly_m * 0.12, 0.3, 1.0);
 	SPECULAR = 0.25;
@@ -235,7 +250,7 @@ void fragment() {
 	vec3 r1 = cross(dpy, NORMAL); vec3 r2 = cross(NORMAL, dpx);
 	float det = dot(dpx, r1);
 	vec3 grad = sign(det) * (dhx * r1 + dhy * r2);
-	NORMAL = normalize(abs(det) * NORMAL - bump_strength * dist_fade * grad);
+	NORMAL = normalize(abs(det) * NORMAL - bump_strength * dist_fade * detail_k * grad);
 	EMISSION = vec3(0.85, 0.25, 0.12) * flash;
 }
 """
@@ -251,14 +266,14 @@ const SURFACE := {
 			"Green": {"base": "77875c", "dorsal": "4c5c38", "belly": "d8d6b4", "accent": "96714c", "str": 1.0},
 			"LightYellow": {"base": "93a06e", "dorsal": "4c5c38", "belly": "dedbb8", "accent": "96714c", "str": 0.7},
 			"LightGreen": {"base": "aeb894", "dorsal": "7d8f5a", "belly": "e2e0c2", "accent": "96714c", "str": 0.45},
-			"Red": {"base": "8f6242", "detail": 0.35, "dorsal": "8a5a34", "belly": "c08d55", "accent": "6f4526", "str": 0.0, "rough": 0.8, "pattern": 0},
+			"Red": {"base": "8f6242", "detail": 0.2, "dorsal": "6f4526", "belly": "a8763f", "accent": "6f4526", "str": 1.0, "rough": 0.8, "pattern": 5},
 		}},
 	"trike": {"len": 4.8, "h": 1.9, "basis": 60.0, "variant": "coarse",
 		"freq": 1.05, "bump": 0.025, "pattern": 2,
 		"mats": {
 			"Purple": {"base": "94836a", "dorsal": "6f6049", "belly": "cfc0a2", "accent": "77644e", "str": 1.0},
 			"LightBrown": {"base": "a08e70", "dorsal": "77684e", "belly": "d8c8a8", "accent": "77644e", "str": 0.7},
-			"Brown": {"base": "ddd2b8", "dorsal": "bfb096", "belly": "e9e0ca", "accent": "77644e", "str": 0.0, "rough": 0.7, "pattern": 0, "detail": 0.3},
+			"Brown": {"base": "ddd2b8", "dorsal": "a08a68", "belly": "f0e6cc", "accent": "77644e", "str": 1.0, "rough": 0.85, "pattern": 5, "detail": 0.15},
 		}},
 	"raptor": {"len": 3.4, "h": 1.7, "basis": 31.0, "variant": "fine",
 		"freq": 1.15, "bump": 0.022, "pattern": 3,
@@ -321,6 +336,206 @@ static func _surface(mi: MeshInstance3D, species: String, variation: bool) -> vo
 		m.set_shader_parameter("use_vcolor", float(pal.get("vcolor", 0.0)))
 		m.set_shader_parameter("flash", 0.0)
 		mi.set_surface_override_material(i, m)
+
+
+## --- v0.7.8 facial details (Cat screenshot: "You can't see any
+## facial details" — blank trike face, flat pale horns, crackle
+## frill). The GLBs ship no eyes/nostrils/mouth. Face features are
+## ONE combined vertex-coloured mesh per finish (glossy: iris/
+## pupil/highlight/teeth; matte: socket/brow/nostril/mouth/beak)
+## attached to the Head bone via BoneAttachment3D — 2 draw calls
+## per dino, tracks head animation and growth scale, rigs/clips
+## untouched. Coordinates are adult metres relative to the Head
+## bone origin in (side, forward, up); bone-local units are
+## metres / SURFACE basis (the skeleton basis magnitude at scale
+## 1), so growth scaling on the root carries the face with it.
+## Quaternius bone axes are (side, forward, up); compy bone axes
+## are (-side, up, forward).
+const FACE := {
+	"para": {"eye": [0.155, 0.28, 0.02], "eye_r": 0.055, "iris": "7a5526",
+		"brow": "4c5c38", "nostril": [0.070, 0.56, 0.06], "nostril_r": 0.028,
+		"mouth": [0.085, 0.46, -0.12], "mouth_len": 0.18, "teeth": 0,
+		"beak": [0.0, 0.55, -0.06], "beak_r": [0.075, 0.08, 0.055], "beak_col": "7c5638"},
+	"trike": {"eye": [0.35, 0.34, 0.08], "eye_r": 0.058, "iris": "4a3420",
+		"brow": "6f6049", "nostril": [0.14, 0.58, -0.16], "nostril_r": 0.038,
+		"mouth": [0.21, 0.48, -0.30], "mouth_len": 0.22, "teeth": 0,
+		"beak": [0.0, 0.58, -0.30], "beak_r": [0.10, 0.09, 0.07], "beak_col": "9a8560"},
+	"raptor": {"eye": [0.140, 0.23, -0.02], "eye_r": 0.050, "iris": "f0b040",
+		"brow": "3a2f26", "nostril": [0.055, 0.34, -0.02], "nostril_r": 0.020,
+		"mouth": [0.115, 0.26, -0.10], "mouth_len": 0.24, "teeth": 4,
+		"beak": [], "beak_r": [], "beak_col": "8a7350"},
+	"compy": {"eye": [0.042, 0.075, 0.035], "eye_r": 0.031, "iris": "3a2c1c",
+		"brow": "6a7748", "nostril": [0.020, 0.15, 0.008], "nostril_r": 0.011,
+		"mouth": [0.032, 0.11, -0.032], "mouth_len": 0.11, "teeth": 3,
+		"beak": [], "beak_r": [], "beak_col": "8a7350"},
+}
+static var _face_cache := {}
+static var _face_mats := {}
+
+## Rest-pose inverse head-bone rotations (rows), measured from the
+## idle pose: bone local axes are pitched (Quaternius head bones
+## point local +Y forward, +Z up-back), so desired body-space
+## offsets (side, up, -forward) are rotated into bone space here.
+## Features then sit correctly at rest and rotate with the head.
+const FACE_ROT := {
+	"para": [Vector3(0.8701, 0.4899, 0.0538), Vector3(0.0502, 0.0205, -0.9985), Vector3(-0.4903, 0.8715, -0.0068)],
+	"trike": [Vector3(0.8563, 0.5033, -0.1164), Vector3(0.0497, -0.3045, -0.9512), Vector3(-0.5142, 0.8087, -0.2857)],
+	"raptor": [Vector3(0.8761, 0.4776, -0.0665), Vector3(0.0459, -0.2197, -0.9745), Vector3(-0.4800, 0.8507, -0.2144)],
+	"compy": [Vector3(-0.9984, -0.0051, 0.0556), Vector3(-0.0067, 0.9996, -0.0282), Vector3(-0.0554, -0.0286, -0.9981)],
+}
+
+static func _face_point(p: Vector3, species: String, basis: float) -> Vector3:
+	var w := Vector3(p.x, p.z, -p.y) # (side, forward, up) -> body (x, up, -forward)
+	var rows: Array = FACE_ROT[species]
+	return Vector3(rows[0].dot(w), rows[1].dot(w), rows[2].dot(w)) / basis
+
+static func _face_dir(d: Vector3, species: String) -> Vector3:
+	var w := Vector3(d.x, d.z, -d.y)
+	var rows: Array = FACE_ROT[species]
+	return Vector3(rows[0].dot(w), rows[1].dot(w), rows[2].dot(w)).normalized()
+
+static func _add_ellipsoid(a: Dictionary, centre: Vector3, radii: Vector3,
+		col: Color, species: String, basis: float) -> void:
+	var lon := 10
+	var lat := 7
+	var base: int = a["verts"].size()
+	for j in lat + 1:
+		var phi := -PI / 2.0 + PI * float(j) / float(lat)
+		for i in lon + 1:
+			var th := TAU * float(i) / float(lon)
+			var dir := Vector3(cos(phi) * sin(th), cos(phi) * cos(th), sin(phi))
+			# dir in (side, forward, up); radii match those axes.
+			var local := centre + Vector3(dir.x * radii.x, dir.y * radii.y, dir.z * radii.z)
+			a["verts"].append(_face_point(local, species, basis))
+			a["normals"].append(_face_dir(Vector3(dir.x / maxf(radii.x, 0.001),
+				dir.y / maxf(radii.y, 0.001), dir.z / maxf(radii.z, 0.001)), species))
+			a["colors"].append(col)
+	for j in lat:
+		for i in lon:
+			var r0 := base + j * (lon + 1) + i
+			var r1 := r0 + lon + 1
+			a["index"].append_array([r0, r1, r0 + 1, r0 + 1, r1, r1 + 1])
+
+static func _add_cone(a: Dictionary, base_c: Vector3, tip: Vector3,
+		radius: float, col: Color, species: String, basis: float) -> void:
+	var axis := (tip - base_c).normalized()
+	var side := axis.cross(Vector3(0, 1, 0))
+	if side.length() < 0.1:
+		side = axis.cross(Vector3(1, 0, 0))
+	side = side.normalized()
+	var up2 := side.cross(axis).normalized()
+	var seg := 7
+	var base: int = a["verts"].size()
+	for i in seg + 1:
+		var th := TAU * float(i) / float(seg)
+		var off := (side * cos(th) + up2 * sin(th)) * radius
+		a["verts"].append(_face_point(base_c + off, species, basis))
+		a["normals"].append(_face_dir(off.normalized(), species))
+		a["colors"].append(col)
+	a["verts"].append(_face_point(tip, species, basis))
+	a["normals"].append(_face_dir(axis, species))
+	a["colors"].append(col)
+	var tip_i: int = a["verts"].size() - 1
+	for i in seg:
+		a["index"].append_array([base + i, tip_i, base + i + 1])
+
+static func _face_arrays() -> Dictionary:
+	return {"verts": PackedVector3Array(), "normals": PackedVector3Array(),
+		"colors": PackedColorArray(), "index": PackedInt32Array()}
+
+static func _finish_face_mesh(a: Dictionary) -> ArrayMesh:
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = a["verts"]
+	arrays[Mesh.ARRAY_NORMAL] = a["normals"]
+	arrays[Mesh.ARRAY_COLOR] = a["colors"]
+	arrays[Mesh.ARRAY_INDEX] = a["index"]
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	return mesh
+
+static func _build_face(species: String) -> Dictionary:
+	if _face_cache.has(species):
+		return _face_cache[species]
+	var cfg: Dictionary = FACE[species]
+	var basis := float(SURFACE[species]["basis"])
+	var glossy := _face_arrays()
+	var matte := _face_arrays()
+	var features := 0
+	var eye: Array = cfg["eye"]
+	var er := float(cfg["eye_r"])
+	var iris := Color.html(String(cfg["iris"]))
+	var brow := Color.html(String(cfg["brow"]))
+	var dark := Color(0.08, 0.06, 0.05)
+	for sx in [-1.0, 1.0]:
+		var ec := Vector3(sx * float(eye[0]), float(eye[1]), float(eye[2]))
+		# Socket shadow + brow ridge (matte), then iris/pupil/highlight.
+		_add_ellipsoid(matte, ec + Vector3(-sx * er * 0.18, 0, 0),
+			Vector3(er * 0.42, er * 1.28, er * 1.28), dark, species, basis)
+		_add_ellipsoid(matte, ec + Vector3(sx * er * 0.10, er * 0.15, er * 0.88),
+			Vector3(er * 0.55, er * 1.55, er * 0.42), brow, species, basis)
+		_add_ellipsoid(glossy, ec, Vector3(er * 0.55, er, er), iris, species, basis)
+		var slit := 0.38 if species == "raptor" else 0.58
+		_add_ellipsoid(glossy, ec + Vector3(sx * er * 0.42, er * 0.08, 0),
+			Vector3(er * 0.34, er * slit, er * 0.52), Color(0.02, 0.02, 0.02), species, basis)
+		_add_ellipsoid(glossy, ec + Vector3(sx * er * 0.62, er * 0.38, er * 0.48),
+			Vector3(er * 0.20, er * 0.22, er * 0.22), Color(1, 1, 1), species, basis)
+		features += 5
+		var nos: Array = cfg["nostril"]
+		var nr := float(cfg["nostril_r"])
+		_add_ellipsoid(matte, Vector3(sx * float(nos[0]), float(nos[1]), float(nos[2])),
+			Vector3(nr * 0.7, nr * 1.25, nr * 0.8), dark, species, basis)
+		features += 1
+		var mo: Array = cfg["mouth"]
+		var mlen := float(cfg["mouth_len"])
+		_add_ellipsoid(matte, Vector3(sx * float(mo[0]), float(mo[1]), float(mo[2])),
+			Vector3(0.011, mlen * 0.5, 0.013), dark, species, basis)
+		features += 1
+		var teeth := int(cfg["teeth"])
+		for ti in teeth:
+			var tf := float(ti) / maxf(float(teeth - 1), 1.0)
+			var tc := Vector3(sx * float(mo[0]),
+				float(mo[1]) + mlen * (0.34 - tf * 0.68), float(mo[2]) - 0.008)
+			_add_cone(glossy, tc, tc + Vector3(0, -0.006, -er * 0.42),
+				er * 0.13, Color.html("d8cfb4"), species, basis)
+			features += 1
+	if not (cfg["beak"] as Array).is_empty():
+		var bk: Array = cfg["beak"]
+		var br: Array = cfg["beak_r"]
+		_add_ellipsoid(matte, Vector3(float(bk[0]), float(bk[1]), float(bk[2])),
+			Vector3(float(br[0]), float(br[1]), float(br[2])),
+			Color.html(String(cfg["beak_col"])), species, basis)
+		features += 1
+	var out := {"glossy": _finish_face_mesh(glossy),
+		"matte": _finish_face_mesh(matte), "features": features}
+	_face_cache[species] = out
+	return out
+
+static func _attach_face(skeleton: Skeleton3D, species: String) -> Dictionary:
+	if skeleton == null or not FACE.has(species):
+		return {"meshes": 0, "features": 0, "bone": ""}
+	if _face_mats.is_empty():
+		var g := StandardMaterial3D.new()
+		g.vertex_color_use_as_albedo = true
+		g.roughness = 0.16
+		g.specular_mode = BaseMaterial3D.SPECULAR_SCHLICK_GGX
+		var m := StandardMaterial3D.new()
+		m.vertex_color_use_as_albedo = true
+		m.roughness = 0.82
+		_face_mats = {"glossy": g, "matte": m}
+	var built := _build_face(species)
+	var attach := BoneAttachment3D.new()
+	attach.bone_name = "Head"
+	skeleton.add_child(attach)
+	var count := 0
+	for kind in ["matte", "glossy"]:
+		var mi := MeshInstance3D.new()
+		mi.mesh = built[kind]
+		mi.material_override = _face_mats[kind]
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		attach.add_child(mi)
+		count += 1
+	return {"meshes": count, "features": int(built["features"]), "bone": "Head"}
 
 ## Drive animation from locomotion state (v0.6.0 blend pass).
 ## BlendSpace-style weights idle/walk/run from smoothed speed; the

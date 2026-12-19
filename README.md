@@ -11,9 +11,22 @@ watch the tree line — wild raptors hunt at dusk, trike herds defend their own,
 compys zigzag away, and your own kind (herd/flock/pack) stays close.
 4-minute day/night cycle with dawn gold, dusk orange, and moonlit nights.
 
-Version: v0.7.7
+Version: v0.7.8
 
 ## Changelog
+- v0.7.8 (2026-12-19, Cat screenshot: "You can't see any facial
+  details" — blank Triceratops face, flat pale horns, crackle
+  frill): faces for all four species. The GLBs ship no eyes,
+  nostrils or mouth, so each species gets socket + brow ridge,
+  glossy iris/pupil/highlight eyes (Trike small deep-set, Raptor
+  amber slit pupil, Para side prey eyes, Compy large), nostrils,
+  mouth line, beak (Para/Trike) and teeth hints (Raptor/Compy) as
+  one combined vertex-coloured mesh per finish (glossy/matte)
+  attached to the Head bone — 2 draw calls per dino, tracks head
+  animation and growth, rigs/clips untouched. Shader: horn/crest
+  dark-base-to-pale-tip gradient, frill hide-detail reduction (no
+  crackle), jaw shading. Head close-ups front+side rendered and
+  iterated at 915x412 (devtests/shots/hatch78-*.png).
 - v0.7.7 (2026-12-19, Cat v0.7.6 screenshots: "Still looks weird.
   Use blender and Github to fix with realistic appearance and
   textures"): realistic hide overhaul. Shield-plate scales read as

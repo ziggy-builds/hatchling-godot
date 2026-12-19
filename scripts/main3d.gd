@@ -1,5 +1,11 @@
 extends Node3D
-## HATCHLING — Godot 3D (v0.7.7).
+## HATCHLING — Godot 3D (v0.7.8).
+## v0.7.8 (Cat screenshot: "You can't see any facial details"):
+## faces for all 4 species — glossy eyes (iris/pupil/highlight),
+## socket+brow, nostrils, mouth line, beak, raptor/compy teeth —
+## one combined vertex-coloured mesh per finish on the Head bone
+## (dino_model.gd FACE); horn/crest gradient shader pattern,
+## frill detail reduction (no crackle), jaw shading.
 ## v0.7.7 (Cat screenshots v0.7.6: "Still looks weird" — shield
 ## plates read as cobblestone): realistic hide overhaul. Blender
 ## pebbly-tubercle textures (build_hide.py, fine/coarse 512px),
@@ -2301,7 +2307,7 @@ func debug_state() -> Dictionary:
 		"started": started, "player_pos": player_pos, "hp": hp, "hunger": hunger,
 		"thirst": thirst, "growth": growth, "stage": stage_name(),
 		"wild_total": wild.size(), "counts": counts, "ferns": ferns.size(),
-		"day": day, "day_t": day_t, "version": "0.7.7",
+		"day": day, "day_t": day_t, "version": "0.7.8",
 		"player_species": player_species, "selected_species": selected_species,
 		"diet": P()["diet"], "meats": meats.size(),
 		"hp_max": hp_max(), "hunger_cap": hunger_cap(), "thirst_cap": thirst_cap(),
@@ -5102,7 +5108,7 @@ func debug_blender_checks() -> Dictionary:
 		"critter_played": played, "version": debug_state()["version"]}
 
 
-## Verification v0.7.5-v0.7.7: surfacing — every species model carries the
+## Verification v0.7.5-v0.7.8: surfacing + faces — every species model carries the
 ## skin ShaderMaterial on all surfaces with scale textures + pattern
 ## uniforms, clips intact, hit-flash uniform toggles. Models kept
 ## alive (freeing GLB instances trips dummy-renderer errors).
@@ -5148,12 +5154,16 @@ func debug_surfacing_checks() -> Dictionary:
 			flash_on = float(fm.get_shader_parameter("flash"))
 		DinoModel.set_flash(parts, false)
 		var clips: Dictionary = parts["clips"]
+		var face: Dictionary = parts.get("face", {})
+		var face_ok: bool = int(face.get("meshes", 0)) == 2 \
+			and int(face.get("features", 0)) >= 14 \
+			and String(face.get("bone", "")) == "Head"
 		var ok: bool = surfaces > 0 and shader_surfaces == surfaces and tex_ok \
 			and clips.has("idle") and clips.has("walk") and clips.has("run") and freq_ok \
-			and flash_on > 0.0 and float(fm.get_shader_parameter("flash")) == 0.0
+			and flash_on > 0.0 and float(fm.get_shader_parameter("flash")) == 0.0 and face_ok
 		all_ok = all_ok and ok
 		per_species[sp] = {"surfaces": surfaces, "shader_surfaces": shader_surfaces, "freq_ok": freq_ok,
 			"tex_ok": tex_ok, "patterns": patterns, "clips": clips.keys(),
-			"flash_on": flash_on, "ok": ok}
+			"flash_on": flash_on, "face": face, "face_ok": face_ok, "ok": ok}
 	return {"sane": all_ok, "per_species": per_species,
 		"version": debug_state()["version"]}
