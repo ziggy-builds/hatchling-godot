@@ -29,7 +29,7 @@ extends Control
 var game: Node = null
 const Species := preload("res://scripts/species.gd")
 const MOUSE_ID := -100
-const VERSION := "v0.3.6"
+const VERSION := "v0.3.7"
 var touches: Dictionary = {} # pointer id -> {role:String, pos:Vector2, origin:Vector2}
 var joy_active := false
 var joy_id := -1

@@ -42,6 +42,7 @@ await call('game_eval', { code: 'var s = get_tree().current_scene\nvar sp = s.pl
 await sleep(1200);
 await call('game_eval', { code: 'var s = get_tree().current_scene\nreturn {"speed_after_release_1p2s": s.player_speed_now, "checks": s.debug_checks(), "move": s.debug_movement_checks()}' });
 await call('game_eval', { code: 'var s = get_tree().current_scene\nreturn s.debug_dino_checks()' });
+await call('game_eval', { code: 'var s = get_tree().current_scene\nreturn s.debug_grade_checks()' });
 await call('game_eval', { code: 'var s = get_tree().current_scene\nvar r = s.debug_species_checks()\nr.erase("table")\nreturn r' });
 await call('game_eval', { code: 'var s = get_tree().current_scene\nreturn s.debug_layout_checks()' });
 await call('game_eval', { code: 'var s = get_tree().current_scene\nreturn s.debug_multitouch_checks()' });

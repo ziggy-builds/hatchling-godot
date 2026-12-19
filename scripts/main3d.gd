@@ -1,5 +1,5 @@
 extends Node3D
-## HATCHLING — Godot 3D (v0.3.6). Jurassic-valley rebuild of the 2D M1 slice.
+## HATCHLING — Godot 3D (v0.3.7). Jurassic-valley rebuild of the 2D M1 slice.
 ## Same scope: grow through 4 stages, eat/drink, trike herd + compy prey +
 ## raptor hunters, day/night. Para/Trike/Raptor: Quaternius CC0 rigged
 ## models (see CREDITS.md); compy procedural; factory kept as fallback.
@@ -184,26 +184,37 @@ func _build_environment() -> void:
 	sun.light_energy = 1.25
 	add_child(sun)
 	sky_mat = ProceduralSkyMaterial.new()
-	sky_mat.sky_top_color = Color(0.07, 0.27, 0.66)
-	sky_mat.sky_horizon_color = Color(0.28, 0.53, 0.74)
-	sky_mat.ground_bottom_color = Color(0.10, 0.16, 0.09)
-	sky_mat.ground_horizon_color = Color(0.16, 0.30, 0.22)
-	sky_mat.sun_angle_max = 24.0
+	# v0.3.7 sky/grade pass (Cat screenshot 09:53: dark teal sky, pale
+	# blob top-centre, murky valley). Noon values were already active at
+	# 09:53 (day_amt=1) — the murk was the colours themselves: deep sky
+	# top + teal fog + 0.42 ambient + saturation 1.32. Sky is now a
+	# brighter blue with a soft pale horizon, sun disc tightened
+	# (sun_angle_max 24 -> 9, curve flattened) so it reads as a sun,
+	# not a pale shape smeared across the sky.
+	sky_mat.sky_top_color = Color(0.16, 0.42, 0.78)
+	sky_mat.sky_horizon_color = Color(0.55, 0.72, 0.86)
+	sky_mat.ground_bottom_color = Color(0.14, 0.20, 0.12)
+	sky_mat.ground_horizon_color = Color(0.38, 0.50, 0.40)
+	sky_mat.sun_angle_max = 9.0
+	sky_mat.sun_curve = 0.06
 	var sky := Sky.new()
 	sky.sky_material = sky_mat
 	var e := Environment.new()
 	e.background_mode = Environment.BG_SKY
 	e.sky = sky
 	e.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-	e.ambient_light_energy = 0.42
+	e.ambient_light_energy = 0.62
 	e.fog_enabled = true
-	e.fog_light_color = Color(0.30, 0.47, 0.55)
+	e.fog_light_color = Color(0.55, 0.68, 0.76)
 	e.fog_density = 0.00055
 	e.tonemap_mode = Environment.TONE_MAPPER_FILMIC
 	e.adjustment_enabled = true
-	e.adjustment_brightness = 0.94
-	e.adjustment_contrast = 1.12
-	e.adjustment_saturation = 1.32
+	# v0.3.7: brightness 0.94->1.0, contrast 1.12->1.05, saturation
+	# 1.32->1.16 — the old grade crushed greens to near-black and pushed
+	# sky/water into teal/cyan. Still saturated enough to read lush.
+	e.adjustment_brightness = 1.0
+	e.adjustment_contrast = 1.05
+	e.adjustment_saturation = 1.16
 	e.glow_enabled = false
 	env = WorldEnvironment.new()
 	env.environment = e
@@ -215,13 +226,17 @@ func _build_terrain() -> void:
 	var verts := PackedVector3Array()
 	var normals := PackedVector3Array()
 	var colors := PackedColorArray()
+	var uvs := PackedVector2Array()
 	var idx := PackedInt32Array()
-	var grass_a := Color(0.07, 0.26, 0.06)
-	var grass_b := Color(0.15, 0.37, 0.09)
-	var dry := Color(0.32, 0.30, 0.13)
-	var sand := Color(0.45, 0.37, 0.22)
-	var rock := Color(0.20, 0.20, 0.19)
-	var jungle := Color(0.03, 0.18, 0.06)
+	# v0.3.7: lifted, warmer ground palette (was near-black green under
+	# the old grade) + multi-frequency patch variation below so the
+	# floor breaks up instead of reading as one flat sheet.
+	var grass_a := Color(0.10, 0.32, 0.08)
+	var grass_b := Color(0.21, 0.45, 0.12)
+	var dry := Color(0.40, 0.38, 0.17)
+	var sand := Color(0.54, 0.45, 0.27)
+	var rock := Color(0.28, 0.27, 0.25)
+	var jungle := Color(0.05, 0.25, 0.08)
 	for j in n + 1:
 		for i in n + 1:
 			var x := -size / 2.0 + size * float(i) / float(n)
@@ -233,7 +248,14 @@ func _build_terrain() -> void:
 			var nz := height_at(x, z - e) - height_at(x, z + e)
 			normals.append(Vector3(nx, 2.0 * e, nz).normalized())
 			var mixv := 0.5 + 0.5 * sin(x * 0.11 + z * 0.07) * cos(z * 0.09 - x * 0.05)
+			# finer patchiness: two more octaves + per-vertex jitter
+			mixv = clampf(mixv + 0.22 * sin(x * 0.53 - z * 0.41) * cos(z * 0.47 + x * 0.29)
+				+ 0.10 * sin(x * 1.7 + z * 1.3), 0.0, 1.0)
 			var c := grass_a.lerp(grass_b, mixv)
+			var lush := clampf(0.5 + 0.5 * sin(x * 0.045 + 2.1) * cos(z * 0.038 - 0.7), 0.0, 1.0)
+			c = c.lerp(jungle, lush * 0.35) # deep-green pockets
+			var worn := clampf(sin(x * 0.09 - 0.4) * cos(z * 0.11 + 1.9), 0.0, 1.0)
+			c = c.lerp(dry, worn * worn * 0.30) # sun-worn clearings
 			var ld := Vector2(x - LAKE_C.x, z - LAKE_C.z).length()
 			if ld < LAKE_R + 34.0:
 				c = c.lerp(jungle, 0.45) # lush near water
@@ -244,6 +266,7 @@ func _build_terrain() -> void:
 			var dry_mix := clampf(sin(x * 0.03 - 1.2) * cos(z * 0.025), 0.0, 1.0) * 0.35
 			c = c.lerp(dry, dry_mix)
 			colors.append(c)
+			uvs.append(Vector2(x, z) / 14.0) # detail tile every 14m
 	for j in n:
 		for i in n:
 			var a := j * (n + 1) + i
@@ -256,6 +279,7 @@ func _build_terrain() -> void:
 	arrays[Mesh.ARRAY_VERTEX] = verts
 	arrays[Mesh.ARRAY_NORMAL] = normals
 	arrays[Mesh.ARRAY_COLOR] = colors
+	arrays[Mesh.ARRAY_TEX_UV] = uvs
 	arrays[Mesh.ARRAY_INDEX] = idx
 	var mesh := ArrayMesh.new()
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
@@ -264,6 +288,11 @@ func _build_terrain() -> void:
 	var m := StandardMaterial3D.new()
 	m.vertex_color_use_as_albedo = true
 	m.roughness = 0.95
+	# v0.3.7 ground detail: small procedural noise texture (generated in
+	# code, tileable, 256px) multiplied over vertex colours so the
+	# floor has grain at gameplay distance instead of flat colour.
+	m.albedo_texture = _detail_texture()
+	# (texture_repeat defaults to enabled in Godot 4)
 	# v0.2.3: ground must never vanish. Double-sided so a camera dipping
 	# below a slope still sees terrain (not sky through culled backfaces),
 	# plus an explicit whole-valley AABB so frustum culling can't drop it.
@@ -273,12 +302,56 @@ func _build_terrain() -> void:
 	terrain_mi = mi
 	add_child(mi)
 
+## Tileable value-noise detail texture, generated in code (no external
+## assets). Periodic lattice => seamless repeat. Values hover around
+## 1.0 so it multiplies vertex colour as grain, not a pattern.
+func _detail_texture() -> ImageTexture:
+	var n := 256
+	var img := Image.create(n, n, false, Image.FORMAT_RGB8)
+	var lattices := [8, 16, 32, 64] # cells across tile, coarse -> fine
+	var amps := [0.45, 0.28, 0.17, 0.10]
+	var grids: Array = []
+	var grng := RandomNumberGenerator.new()
+	grng.seed = 77123
+	for cells in lattices:
+		var g := PackedFloat32Array()
+		g.resize(cells * cells)
+		for i in cells * cells:
+			g[i] = grng.randf()
+		grids.append(g)
+	for y in n:
+		for x in n:
+			var v := 0.0
+			for o in lattices.size():
+				var cells: int = lattices[o]
+				var fx: float = float(x) / float(n) * float(cells)
+				var fy: float = float(y) / float(n) * float(cells)
+				var ix := int(floor(fx)) % cells
+				var iy := int(floor(fy)) % cells
+				var tx: float = fx - floor(fx)
+				var ty: float = fy - floor(fy)
+				tx = tx * tx * (3.0 - 2.0 * tx)
+				ty = ty * ty * (3.0 - 2.0 * ty)
+				var g: PackedFloat32Array = grids[o]
+				var v00 := g[iy * cells + ix]
+				var v10 := g[iy * cells + (ix + 1) % cells]
+				var v01 := g[((iy + 1) % cells) * cells + ix]
+				var v11 := g[((iy + 1) % cells) * cells + (ix + 1) % cells]
+				v += lerpf(lerpf(v00, v10, tx), lerpf(v01, v11, tx), ty) * amps[o]
+			var mul := 0.74 + v * 0.52 # ~0.74..1.26 grain
+			img.set_pixel(x, y, Color(mul * 0.97, mul, mul * 0.92))
+	return ImageTexture.create_from_image(img)
+
 func _build_water() -> void:
 	water_mat = StandardMaterial3D.new()
-	water_mat.albedo_color = Color(0.01, 0.19, 0.33, 0.78)
+	# v0.3.7: deeper blue-green, less cyan (old 0.01/0.19/0.33 at 0.78
+	# over pale lakebed + saturation 1.32 read as a cyan plastic strip).
+	# Slightly more opaque + lower roughness so sky reflection carries it.
+	water_mat.albedo_color = Color(0.015, 0.20, 0.32, 0.86)
 	water_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	water_mat.roughness = 0.18
-	water_mat.metallic = 0.05
+	water_mat.roughness = 0.10
+	water_mat.metallic = 0.08
+	water_mat.metallic_specular = 0.65
 	var lake := MeshInstance3D.new()
 	var cyl := CylinderMesh.new()
 	cyl.top_radius = LAKE_R + 6.0
@@ -298,6 +371,43 @@ func _build_water() -> void:
 	river.position = Vector3(38, WATER_Y - 0.35, 45)
 	river.rotation.y = 0.58
 	add_child(river)
+	# Shore foam ring: flat annulus hugging the lake edge, alpha fading
+	# outward, so water meets sand with a soft edge instead of a hard
+	# cyan disc rim. Cheap: 64-seg strip, unshaded, no shadow.
+	var foam_verts := PackedVector3Array()
+	var foam_colors := PackedColorArray()
+	var foam_idx := PackedInt32Array()
+	var foam_segs := 64
+	for i in foam_segs + 1:
+		var a := TAU * float(i % foam_segs) / float(foam_segs)
+		var dir := Vector2(cos(a), sin(a))
+		var wob := 1.0 + 0.05 * sin(a * 7.0) + 0.03 * sin(a * 13.0)
+		var inner := LAKE_C + Vector3(dir.x, 0, dir.y) * (LAKE_R + 1.5) * wob
+		var outer := LAKE_C + Vector3(dir.x, 0, dir.y) * (LAKE_R + 8.0) * wob
+		foam_verts.append(Vector3(inner.x, WATER_Y + 0.03, inner.z))
+		foam_verts.append(Vector3(outer.x, WATER_Y + 0.03, outer.z))
+		foam_colors.append(Color(0.92, 0.96, 0.97, 0.34))
+		foam_colors.append(Color(0.92, 0.96, 0.97, 0.0))
+	for i in foam_segs:
+		var a2 := i * 2
+		foam_idx.append_array([a2, a2 + 1, a2 + 2, a2 + 1, a2 + 3, a2 + 2])
+	var foam_arrays := []
+	foam_arrays.resize(Mesh.ARRAY_MAX)
+	foam_arrays[Mesh.ARRAY_VERTEX] = foam_verts
+	foam_arrays[Mesh.ARRAY_COLOR] = foam_colors
+	foam_arrays[Mesh.ARRAY_INDEX] = foam_idx
+	var foam_mesh := ArrayMesh.new()
+	foam_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, foam_arrays)
+	var foam_mat := StandardMaterial3D.new()
+	foam_mat.vertex_color_use_as_albedo = true
+	foam_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	foam_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	foam_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var foam := MeshInstance3D.new()
+	foam.mesh = foam_mesh
+	foam.material_override = foam_mat
+	foam.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(foam)
 	# Mist sheets over the lake and valley floor
 	var mist_mat := StandardMaterial3D.new()
 	mist_mat.albedo_color = Color(0.70, 0.80, 0.84, 0.028)
@@ -368,6 +478,7 @@ func _build_vegetation() -> void:
 	var canopy_t: Array = []
 	var canopy_c: Array = []
 	var canopy2_t: Array = []
+	var canopy2_c: Array = []
 	for p in tree_pos:
 		var s := rng.randf_range(0.75, 1.65)
 		var sy := s * rng.randf_range(0.9, 1.3)
@@ -385,9 +496,13 @@ func _build_vegetation() -> void:
 		canopy2_t.append(Transform3D(tb.scaled(Vector3(0.72, 0.55, 0.72)),
 			Vector3(p.x + rng.randf_range(-1.2, 1.2), p.y + 6.5 * sy, p.z + rng.randf_range(-1.2, 1.2))))
 		var g := rng.randf_range(0.0, 1.0)
-		canopy_c.append(Color(0.03 + g * 0.06, 0.15 + g * 0.13, 0.04 + g * 0.04))
+		# v0.3.7: wider per-tree variation; lower layer deep/shadowed,
+		# upper layer lighter yellow-green (sunlit crown) for depth
+		# instead of flat bright-green lollipops.
+		canopy_c.append(Color(0.02 + g * 0.07, 0.13 + g * 0.15, 0.03 + g * 0.05))
+		canopy2_c.append(Color(0.06 + g * 0.11, 0.24 + g * 0.20, 0.05 + g * 0.06))
 	var trunk_mat := StandardMaterial3D.new()
-	trunk_mat.albedo_color = Color(0.26, 0.18, 0.11)
+	trunk_mat.albedo_color = Color(0.21, 0.14, 0.09)
 	trunk_mat.roughness = 0.95
 	var canopy_mat := StandardMaterial3D.new()
 	canopy_mat.vertex_color_use_as_albedo = false
@@ -397,7 +512,7 @@ func _build_vegetation() -> void:
 	canopy_mat.vertex_color_use_as_albedo = true
 	_multimesh(trunk_mesh, trunk_mat, trunk_t)
 	_multimesh(canopy_mesh, canopy_mat, canopy_t, canopy_c)
-	_multimesh(canopy_mesh, canopy_mat, canopy2_t, canopy_c)
+	_multimesh(canopy_mesh, canopy_mat, canopy2_t, canopy2_c)
 	# --- Palms near the lake shore ---
 	var palm_trunk_t: Array = []
 	var palm_top_t: Array = []
@@ -420,7 +535,7 @@ func _build_vegetation() -> void:
 	var palm_c: Array = []
 	for i in palm_top_t.size():
 		var g := rng.randf_range(0.0, 1.0)
-		palm_c.append(Color(0.04 + g * 0.06, 0.18 + g * 0.13, 0.05 + g * 0.04))
+		palm_c.append(Color(0.05 + g * 0.09, 0.22 + g * 0.19, 0.05 + g * 0.05))
 	_multimesh(canopy_mesh, canopy_mat, palm_top_t, palm_c)
 	# --- Ferns (food) ---
 	var fern_mesh := SphereMesh.new()
@@ -429,7 +544,8 @@ func _build_vegetation() -> void:
 	fern_mesh.radial_segments = 8
 	fern_mesh.rings = 5
 	var fern_mat := StandardMaterial3D.new()
-	fern_mat.albedo_color = Color(0.30, 0.62, 0.30)
+	fern_mat.albedo_color = Color(0.92, 0.98, 0.92) # instance colours carry the green
+	fern_mat.vertex_color_use_as_albedo = true
 	fern_mat.roughness = 0.9
 	fern_mm = MultiMesh.new()
 	fern_mm.transform_format = MultiMesh.TRANSFORM_3D
@@ -441,7 +557,7 @@ func _build_vegetation() -> void:
 		var p := _scatter_pos(6, 190, 2)
 		ferns.append({"pos": p, "amount": 1.0, "idx": i, "scale": rng.randf_range(0.8, 1.5)})
 		_fern_transform(i)
-		fern_mm.set_instance_color(i, Color(0.05 + rng.randf() * 0.07, 0.26 + rng.randf() * 0.14, 0.07))
+		fern_mm.set_instance_color(i, Color(0.07 + rng.randf() * 0.10, 0.34 + rng.randf() * 0.20, 0.09))
 	var fern_mmi := MultiMeshInstance3D.new()
 	fern_mmi.multimesh = fern_mm
 	fern_mmi.material_override = fern_mat
@@ -454,15 +570,19 @@ func _build_vegetation() -> void:
 	tuft_mesh.height = 0.85
 	tuft_mesh.radial_segments = 5
 	var tuft_mat := StandardMaterial3D.new()
-	tuft_mat.albedo_color = Color(0.10, 0.30, 0.08)
+	tuft_mat.albedo_color = Color(1, 1, 1)
+	tuft_mat.vertex_color_use_as_albedo = true
 	tuft_mat.roughness = 0.95
 	var tuft_t: Array = []
-	for i in 1600:
+	var tuft_c: Array = []
+	for i in 2600: # v0.3.7: denser ground cover (was 1600, single colour)
 		var p := _scatter_pos(4, 200, 0)
-		var s := rng.randf_range(0.7, 1.7)
+		var s := rng.randf_range(0.7, 1.9)
 		tuft_t.append(Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(s, s, s)),
 			p + Vector3(0, 0.4 * s, 0)))
-	var tufts := _multimesh(tuft_mesh, tuft_mat, tuft_t)
+		var g := rng.randf()
+		tuft_c.append(Color(0.08 + g * 0.14, 0.30 + g * 0.24, 0.07 + g * 0.06))
+	var tufts := _multimesh(tuft_mesh, tuft_mat, tuft_t, tuft_c)
 	tufts.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	# --- Rocks ---
 	var rock_mesh := SphereMesh.new()
@@ -471,7 +591,7 @@ func _build_vegetation() -> void:
 	rock_mesh.radial_segments = 8
 	rock_mesh.rings = 5
 	var rock_mat := StandardMaterial3D.new()
-	rock_mat.albedo_color = Color(0.23, 0.22, 0.20)
+	rock_mat.albedo_color = Color(0.32, 0.30, 0.27)
 	rock_mat.roughness = 0.98
 	var rock_t: Array = []
 	for i in 90:
@@ -492,7 +612,7 @@ func _fern_transform(i: int) -> void:
 
 func _build_mountains() -> void:
 	var mtn_mat := StandardMaterial3D.new()
-	mtn_mat.albedo_color = Color(0.11, 0.21, 0.17)
+	mtn_mat.albedo_color = Color(0.17, 0.29, 0.23)
 	mtn_mat.roughness = 1.0
 	var snow_mat := StandardMaterial3D.new()
 	snow_mat.albedo_color = Color(0.88, 0.92, 0.95)
@@ -736,7 +856,7 @@ func debug_state() -> Dictionary:
 		"started": started, "player_pos": player_pos, "hp": hp, "hunger": hunger,
 		"thirst": thirst, "growth": growth, "stage": stage_name(),
 		"wild_total": wild.size(), "counts": counts, "ferns": ferns.size(),
-		"day": day, "day_t": day_t, "version": "0.3.6",
+		"day": day, "day_t": day_t, "version": "0.3.7",
 		"hp_max": hp_max(), "hunger_cap": hunger_cap(), "thirst_cap": thirst_cap(),
 		"stamina": stamina, "stamina_pool": stamina_pool(),
 		"bite_cd": bite_cd, "attack_t": attack_t,
@@ -794,6 +914,45 @@ func debug_checks() -> Dictionary:
 		"worst_trunk_gap_m": worst, "fog_density": env.environment.fog_density,
 		"ambient_energy": env.environment.ambient_light_energy,
 		"cam_dist": cam_dist, "stage_scale": STAGE_SCALE[stage_idx()]}
+
+## Verification: sky/grade values across day phases (v0.3.7).
+## Samples dawn/morning/noon/dusk/night, asserts sane ranges, restores.
+func debug_grade_checks() -> Dictionary:
+	var saved_t := day_t
+	var phases := {}
+	var sane := true
+	for pair in [["dawn", 0.27], ["morning", 0.412], ["noon", 0.5],
+			["dusk", 0.73], ["night", 0.0]]:
+		day_t = float(pair[1])
+		_update_sun()
+		var e := env.environment
+		phases[pair[0]] = {
+			"day_t": day_t,
+			"sky_top": sky_mat.sky_top_color, "sky_horizon": sky_mat.sky_horizon_color,
+			"fog_color": e.fog_light_color, "fog_density": e.fog_density,
+			"ambient": e.ambient_light_energy, "sun_energy": sun.light_energy,
+			"water": water_mat.albedo_color,
+		}
+	# Morning/noon must read bright blue, not murk: blue-dominant sky,
+	# lifted ambient, thin fog. Night stays dark; dawn/dusk warm horizon.
+	var m: Dictionary = phases["morning"]
+	var n: Dictionary = phases["noon"]
+	var nt: Dictionary = phases["night"]
+	var dk: Dictionary = phases["dusk"]
+	sane = sane and (m["sky_top"] as Color).b > 0.6 and (m["sky_top"] as Color).g > 0.3
+	sane = sane and float(m["ambient"]) >= 0.55 and float(n["ambient"]) >= 0.55
+	sane = sane and float(m["fog_density"]) <= 0.0008
+	sane = sane and (m["fog_color"] as Color).b >= (m["fog_color"] as Color).g
+	sane = sane and (nt["sky_top"] as Color).b < 0.25 and float(nt["ambient"]) < 0.4
+	sane = sane and (dk["sky_horizon"] as Color).r > (dk["sky_horizon"] as Color).b
+	sane = sane and (n["water"] as Color).a >= 0.8
+	day_t = saved_t
+	_update_sun()
+	return {"phases": phases, "sane": sane,
+		"sun_angle_max": sky_mat.sun_angle_max, "sun_curve": sky_mat.sun_curve,
+		"saturation": env.environment.adjustment_saturation,
+		"brightness": env.environment.adjustment_brightness,
+		"contrast": env.environment.adjustment_contrast}
 
 ## Verification: Quaternius model/animation wiring (v0.3.0).
 func debug_dino_checks() -> Dictionary:
@@ -1644,19 +1803,23 @@ func _update_sun() -> void:
 	sun.rotation = Vector3(-maxf(elev, -0.25) * 1.15 - 0.12, azim, 0.35)
 	var day_amt := clampf(elev * 1.6, 0.0, 1.0)
 	var dusk_amt := clampf(1.0 - absf(elev) * 2.6, 0.0, 1.0) * (1.0 if elev > -0.12 else 0.25)
-	sun.light_energy = lerpf(0.16, 1.04, day_amt)
+	sun.light_energy = lerpf(0.16, 1.15, day_amt)
 	sun.light_color = Color(0.55, 0.65, 0.95).lerp(Color(1.0, 0.97, 0.90), day_amt).lerp(Color(1.0, 0.55, 0.28), dusk_amt * 0.75)
-	sky_mat.sky_top_color = Color(0.02, 0.04, 0.12).lerp(Color(0.07, 0.27, 0.66), day_amt).lerp(Color(0.38, 0.24, 0.42), dusk_amt * 0.5)
-	sky_mat.sky_horizon_color = Color(0.07, 0.10, 0.20).lerp(Color(0.28, 0.53, 0.74), day_amt).lerp(Color(0.95, 0.50, 0.26), dusk_amt * 0.8)
+	sky_mat.sky_top_color = Color(0.02, 0.04, 0.12).lerp(Color(0.16, 0.42, 0.78), day_amt).lerp(Color(0.38, 0.24, 0.42), dusk_amt * 0.45)
+	sky_mat.sky_horizon_color = Color(0.07, 0.10, 0.20).lerp(Color(0.55, 0.72, 0.86), day_amt).lerp(Color(0.95, 0.50, 0.26), dusk_amt * 0.8)
 	sky_mat.ground_horizon_color = sky_mat.sky_horizon_color.darkened(0.25)
 	var e := env.environment
-	e.fog_light_color = sky_mat.sky_horizon_color.lerp(Color(0.32, 0.50, 0.56), 0.35)
+	# Fog harmonised with the horizon (v0.3.7: was lerped toward teal
+	# 0.32/0.50/0.56, which walled the valley in dark teal).
+	e.fog_light_color = sky_mat.sky_horizon_color.lerp(Color(0.58, 0.70, 0.78), 0.22)
 	# v0.2.0 noon fog 0.0034 white-outed the valley at gameplay range;
 	# 0.0011 leaves the floor clear and only hazes the mountain ring.
 	e.fog_density = lerpf(0.0016, 0.00055, day_amt) + dusk_amt * 0.00035
-	e.ambient_light_energy = lerpf(0.26, 0.42, day_amt)
+	e.ambient_light_energy = lerpf(0.30, 0.62, day_amt)
 	if water_mat != null:
-		water_mat.albedo_color = Color(0.01, 0.06, 0.13, 0.80).lerp(Color(0.01, 0.19, 0.33, 0.78), day_amt)
+		water_mat.albedo_color = (Color(0.01, 0.05, 0.11, 0.86)
+			.lerp(Color(0.015, 0.20, 0.32, 0.86), day_amt)
+			.lerp(Color(0.10, 0.16, 0.22, 0.86), dusk_amt * 0.35))
 
 func _update_camera(delta: float) -> void:
 	var stage_s: float = STAGE_SCALE[stage_idx()]

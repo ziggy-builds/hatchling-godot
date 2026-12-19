@@ -58,8 +58,7 @@ static func build(species: String, tint_variation: bool = false) -> Dictionary:
 		elif n is MeshInstance3D:
 			var mi := n as MeshInstance3D
 			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
-			if tint_variation:
-				_tint(mi)
+			_tint(mi, species, tint_variation)
 	var clips := {}
 	if ap != null:
 		# Manual advance: lets us throttle far-away dinos for phone perf.
@@ -77,13 +76,22 @@ static func build(species: String, tint_variation: bool = false) -> Dictionary:
 		"clips": clips, "current": "", "acc": 0.0, "procedural": false,
 	}
 
-## Per-individual colour variation: duplicate surface materials and shift
-## albedo slightly. 17 wild models x 3-4 surfaces; negligible cost.
-static func _tint(mi: MeshInstance3D) -> void:
+## Species base tint (v0.3.7): pack materials read pale blue-grey under
+## sky ambient — Cat's screenshot player especially. Multiply albedo
+## toward each species' identity colour; wild individuals then get
+## per-individual variation on top. Player gets base tint only.
+const BASE_TINT := {
+	"para": Color(0.68, 0.84, 0.55),   # olive-green, kills blue-grey
+	"trike": Color(0.88, 0.80, 0.68),  # warm stone
+	"raptor": Color(0.82, 0.70, 0.60), # warm brown
+}
+
+static func _tint(mi: MeshInstance3D, species: String, variation: bool) -> void:
 	if _rng.seed == 0:
 		_rng.seed = 20261219
-	var warm := _rng.randf_range(-0.06, 0.08)
-	var bright := _rng.randf_range(0.88, 1.10)
+	var warm := _rng.randf_range(-0.06, 0.08) if variation else 0.0
+	var bright := _rng.randf_range(0.88, 1.10) if variation else 1.0
+	var base: Color = BASE_TINT.get(species, Color(1, 1, 1))
 	for i in mi.mesh.get_surface_count():
 		var m := mi.get_surface_override_material(i)
 		if m == null:
@@ -91,10 +99,15 @@ static func _tint(mi: MeshInstance3D) -> void:
 		if m is StandardMaterial3D:
 			var dup := (m as StandardMaterial3D).duplicate() as StandardMaterial3D
 			var c := dup.albedo_color
+			# Keep near-white/pale markings (belly, crest) from going
+			# muddy: tint strength scales down as albedo gets brighter.
+			var lum := (c.r + c.g + c.b) / 3.0
+			var t := base.lerp(Color(1, 1, 1), clampf((lum - 0.55) * 1.2, 0.0, 0.65))
 			dup.albedo_color = Color(
-				clampf((c.r + warm) * bright, 0.0, 1.0),
-				clampf(c.g * bright, 0.0, 1.0),
-				clampf((c.b - warm * 0.6) * bright, 0.0, 1.0), c.a)
+				clampf((c.r * t.r + warm) * bright, 0.0, 1.0),
+				clampf(c.g * t.g * bright, 0.0, 1.0),
+				clampf((c.b * t.b - warm * 0.6) * bright, 0.0, 1.0), c.a)
+			dup.roughness = maxf(dup.roughness, 0.75)
 			mi.set_surface_override_material(i, dup)
 
 ## Drive animation from locomotion state. force_clip ("attack"/"death")

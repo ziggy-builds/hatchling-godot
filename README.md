@@ -8,9 +8,31 @@ You are a young Parasaurolophus in a misty valley: eat ferns to grow through 4 s
 Utahraptors hunt at dusk. Triceratops herds graze and flee; Compsognathus zigzag away.
 4-minute day/night cycle with dawn gold, dusk orange, and moonlit nights.
 
-Version: v0.3.6
+Version: v0.3.7
 
 ## Changelog
+- v0.3.7 (2026-12-19, Cat: "Fix issues found" — sky/grade pass from his
+  09:53 landscape screenshot): dark teal sky + pale blob + flat dark
+  ground + cyan lake + pale player + lollipop trees. Root causes were
+  values, not phases (noon grade was already active at 09:53): sky top
+  (0.07,0.27,0.66) -> (0.16,0.42,0.78), horizon (0.28,0.53,0.74) ->
+  (0.55,0.72,0.86), sun disc tightened (sun_angle_max 24 -> 9, curve
+  0.06), fog harmonised with horizon instead of lerped toward teal,
+  ambient day 0.42 -> 0.62 (night 0.26 -> 0.30), sun 1.04 -> 1.15,
+  grade brightness 0.94 -> 1.0 / contrast 1.12 -> 1.05 / saturation
+  1.32 -> 1.16. Ground: lifted warmer palette, multi-frequency patch
+  variation (lush pockets, sun-worn clearings), procedural tileable
+  256px noise detail texture generated in code multiplied over vertex
+  colours, grass tufts 1600 -> 2600 with per-instance colour variation.
+  Water: deeper blue-green (0.015,0.20,0.32) at alpha 0.86, roughness
+  0.10, shore foam ring fading into the sand. Trees: wider per-tree
+  variation, shadowed lower canopy vs sunlit yellow-green crown, darker
+  trunks. Dinosaurs: species base tints (Para olive-green kills the
+  pale blue-grey; Trike warm stone; Raptor warm brown), pale markings
+  protected from muddying. Verified via debug_grade_checks (dawn/
+  morning/noon/dusk/night sky/fog/ambient/water values sane) + full
+  MCP suite zero errors. Headless asserts values, not pixels — Cat's
+  screenshot is the verdict.
 - v0.3.6 (2026-12-19, Cat landscape screenshot: "The buttons are really
   small and hard to hit the one needed rework control scheme"): action
   cluster rework — stacked rectangles replaced by big round semi-
