@@ -11,9 +11,15 @@ watch the tree line — wild raptors hunt at dusk, trike herds defend their own,
 compys zigzag away, and your own kind (herd/flock/pack) stays close.
 4-minute day/night cycle with dawn gold, dusk orange, and moonlit nights.
 
-Version: v0.5.5
+Version: v0.5.6
 
 ## Changelog
+- v0.5.6 (2026-12-19, Cat: "Use github to fix the compy model to fit the
+  other 3"): GitHub searched thoroughly — no rigged compy/small-theropod
+  with clear CC0/MIT/CC-BY licence exists there. Adopted Polyfork
+  Compsognathus (CC BY 4.0, rigged GLB, Idle/Walk/Run, flat-shaded vertex
+  colours) so all four species share one art family; procedural compy
+  kept as fallback. See CREDITS.md.
 - v0.5.5 (2026-12-19, Cat: "Fix the camera closer to the dinosaur
   position it at the tip of the tail a little over head height"):
   camera anchor derived from per-species body metrics in species.gd
@@ -406,10 +412,10 @@ dinos use their kits with 1.8x unique cooldowns.
 - `scripts/species.gd` — species stat table (single source of truth)
 - `scripts/main3d.gd` — world generation (procedural heightmap valley, lake, river,
   instanced jungle), player, wild AI state machines, day/night, camera
-- `scripts/dino_model.gd` — Quaternius CC0 rigged models (assets/dinos/*.glb)
-  + animation state wiring / speed scaling / far LOD
+- `scripts/dino_model.gd` — rigged GLB models (Quaternius CC0 Para/Trike/
+  Raptor + Polyfork CC BY Compy, assets/dinos/*.glb) + animation wiring
 - `scripts/dino_factory.gd` — original procedural dinosaur models from primitives
-  (compy in-game; Para/Trike/Raptor kept as fallback) with code gait animation
+  (fallback for all species) with code gait animation
 - `scripts/overlay3d.gd` — HUD, minimap, touch joystick/buttons, title screen
 - `scenes/main.tscn` — minimal root; everything else built in code
 - `verify_mcp.mjs` — repeatable MCP verification (validate, run headless, live-state asserts)

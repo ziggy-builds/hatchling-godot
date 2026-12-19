@@ -20,6 +20,23 @@ commercial use, no attribution required (credited here anyway).
 Files in `assets/dinos/`: `parasaurolophus.glb`, `triceratops.glb`,
 `velociraptor.glb` (unmodified downloads; scaled/tinted at runtime).
 
+## Compsognathus model (v0.5.6)
+
+Compsognathus by Polyfork (https://polyfork.dev/asset/compsognathus-base),
+CC BY 4.0 — rigged GLB with Idle/Walk/Run clips, flat-shaded vertex
+colours, matching the Quaternius low-poly art family. GitHub was searched
+first (repository search: compsognathus / animated dinosaur glb /
+quaternius dinosaurs / low poly dinosaur model / coelophysis / microraptor
+/ dinosaur glb): no rigged compy/small-theropod with a clear CC0/MIT/CC-BY
+license exists there — Quaternius' bundle is the same 6 species, other
+hits were unlicensed or unrelated; rigged compy packs elsewhere are paid
+(EH98, Bitwise) with no-redistribution terms. Polyfork's mesh licence
+(CC BY 4.0 with the credit line above, per
+https://polyfork.dev/licensing) was the clean route.
+File: `assets/dinos/compsognathus.glb` (unmodified; scaled/tinted at
+runtime; attack/screech ride the Run clip + code motion, death settles
+to Idle).
+
 ## Terrain approach (v0.4.0)
 
 No third-party terrain code or assets are shipped. Candidates were
@@ -35,7 +52,6 @@ shader and height function here are original to this project.
 
 ## Everything else
 
-World, terrain, vegetation, Compsognathus model (v0.5.4 articulated
-procedural rebuild — no CC0 rigged compy was available; paid/unclear-
-license packs were rejected), code and audio-free systems are original
-to this project. Engine: Godot 4.8 (MIT).
+World, terrain, vegetation, code and audio-free systems are original
+to this project (the v0.5.4 procedural compy remains in dino_factory.gd
+as fallback). Engine: Godot 4.8 (MIT).

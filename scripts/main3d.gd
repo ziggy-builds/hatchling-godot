@@ -1,5 +1,5 @@
 extends Node3D
-## HATCHLING — Godot 3D (v0.5.5). Jurassic-valley rebuild of the 2D M1 slice.
+## HATCHLING — Godot 3D (v0.5.6). Jurassic-valley rebuild of the 2D M1 slice.
 ## v0.5.2 (Cat, second ask: "Increase the button sizes"): decisively
 ## bigger touch cluster — BITE ~124px, unique attacks ~96px,
 ## SPRINT/EAT ~88px, joystick base ~160px on Cat's phone; cluster
@@ -16,7 +16,7 @@ extends Node3D
 ## screen, fully data-driven from species.gd — diet (ferns vs meat
 ## carcasses), attack, senses, herd/flock/pack behaviour and ecosystem
 ## relations all follow the chosen species. Para/Trike/Raptor: Quaternius CC0 rigged
-## models (see CREDITS.md); compy procedural; factory kept as fallback.
+## models (see CREDITS.md); compy Polyfork CC BY; factory fallback.
 
 const DinoFactory := preload("res://scripts/dino_factory.gd")
 const DinoModel := preload("res://scripts/dino_model.gd")
@@ -1073,7 +1073,7 @@ func _add_wild(species: String, pos: Vector3, scl: float) -> void:
 		parts = (wild_model_pool[species] as Array).pop_back()
 		(parts["root"] as Node3D).visible = true
 	else:
-		parts = DinoModel.build(species, species != "compy")
+		parts = DinoModel.build(species, true)
 		add_child(parts["root"])
 	var d := {
 		"species": species, "parts": parts, "pos": pos, "yaw": rng.randf() * TAU,
@@ -1510,7 +1510,7 @@ func debug_state() -> Dictionary:
 		"started": started, "player_pos": player_pos, "hp": hp, "hunger": hunger,
 		"thirst": thirst, "growth": growth, "stage": stage_name(),
 		"wild_total": wild.size(), "counts": counts, "ferns": ferns.size(),
-		"day": day, "day_t": day_t, "version": "0.5.5",
+		"day": day, "day_t": day_t, "version": "0.5.6",
 		"player_species": player_species, "selected_species": selected_species,
 		"diet": P()["diet"], "meats": meats.size(),
 		"hp_max": hp_max(), "hunger_cap": hunger_cap(), "thirst_cap": thirst_cap(),
@@ -2600,7 +2600,7 @@ func _update_player(delta: float) -> void:
 			root.position.x += sin(time_alive * 55.0) * 0.05
 	if player_parts.get("anim") != null:
 		DinoModel.update_anim(player_parts, player_speed_now, delta, 0.0, ("screech" if attack_motion_kind == "screech" and attack_motion_t > 0.0 else attack_clip) if attack_t > 0.0 else "")
-	else: # procedural compy player: code gait like wild compys
+	else: # procedural fallback player: code gait
 		DinoFactory.animate(player_parts, player_phase,
 			clampf(player_speed_now / 9.0, 0.0, 1.0), graze_amt,
 			time_alive + player_phase, player_lean, player_pitch,
@@ -3106,7 +3106,7 @@ func _move_dino(d: Dictionary, desired: Vector3, speed: float, graze_target: flo
 	var dist_p := Vector2(player_pos.x - pos.x, player_pos.z - pos.z).length()
 	if d["parts"].get("anim") != null:
 		DinoModel.update_anim(d["parts"], spd, delta, dist_p, String(d["anim_override"]))
-	else: # procedural compy keeps code gait; detail LOD beyond 55m
+	else: # procedural fallback keeps code gait; detail LOD beyond 55m
 		if d["parts"].has("detail"):
 			var show_detail := dist_p < 55.0
 			for n in d["parts"]["detail"]:
