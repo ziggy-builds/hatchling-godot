@@ -8,9 +8,17 @@ You are a young Parasaurolophus in a misty valley: eat ferns to grow through 4 s
 Utahraptors hunt at dusk. Triceratops herds graze and flee; Compsognathus zigzag away.
 4-minute day/night cycle with dawn gold, dusk orange, and moonlit nights.
 
-Version: v0.2.2
+Version: v0.2.3
 
 ## Changelog
+- v0.2.3 (2026-12-19, Cat screenshot "Ground is gone"): death-frame view could
+  put the lerped camera under terrain, so culled terrain backfaces showed sky
+  below the horizon. Terrain material now double-sided with an explicit
+  whole-valley AABB (can never cull/vanish), camera has a hard floor clamp
+  above terrain/water every frame, respawn snaps player+camera, pitch floor
+  raised, water more transparent, HP clamped at 0, toast shrink-to-fit with
+  backdrop. Verified live via MCP debug_checks (terrain AABB/cull, spawn
+  0.84m above water, cam 4.37m above its ground, dead HP clamped 0).
 - v0.2.2 (2026-12-19): CACHE-BUSTING deploys — Cat's Chrome served the cached
   v0.2.1-predecessor build ("nothing changed"). Every deploy now exports with
   a versioned base name (hatchling-v022.html/.js/.wasm/.pck) and docs/index.html

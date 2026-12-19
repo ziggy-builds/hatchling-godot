@@ -142,12 +142,12 @@ func _draw() -> void:
 		draw_rect(btn_play, Color(0.16, 0.42, 0.20, 0.95))
 		draw_rect(btn_play, Color(0.95, 0.85, 0.55), false, 3.0)
 		_center_text(btn_play.position.x + 110, btn_play.position.y + 41, "PLAY", 30, Color.WHITE, 220)
-		_version_pill(Vector2(vp.x * 0.5, vp.y - 34), "HATCHLING Godot 3D  v0.2.2", 20)
+		_version_pill(Vector2(vp.x * 0.5, vp.y - 34), "HATCHLING Godot 3D  v0.2.3", 20)
 		return
 
 	# Stat bars top-left
 	var bw := minf(vp.x * 0.52, 230.0)
-	_bar(Rect2(14, 16, bw, 22), game.hp / 100.0, Color(0.75, 0.25, 0.22), "HP %d" % int(game.hp))
+	_bar(Rect2(14, 16, bw, 22), game.hp / 100.0, Color(0.75, 0.25, 0.22), "HP %d" % int(maxf(0.0, game.hp)))
 	_bar(Rect2(14, 42, bw, 22), game.hunger / 100.0, Color(0.35, 0.72, 0.30), "Food %d" % int(game.hunger))
 	_bar(Rect2(14, 68, bw, 22), game.thirst / 100.0, Color(0.25, 0.55, 0.90), "Water %d" % int(game.thirst))
 	_bar(Rect2(14, 94, bw, 22), game.stamina / 100.0, Color(0.92, 0.75, 0.25), "Stamina")
@@ -156,7 +156,13 @@ func _draw() -> void:
 	draw_string(font, Vector2(14, 166), "Day %d   %s" % [game.day, game.clock_text()],
 		HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Color(1, 1, 1, 0.92))
 	if game.toast != "":
-		_center_text(vp.x * 0.5, vp.y * 0.20, game.toast, 22, Color(1, 0.95, 0.75, 0.95), vp.x)
+		var tw := font.get_string_size(game.toast, HORIZONTAL_ALIGNMENT_LEFT, -1, 22).x
+		var tsize := 22
+		while tw > vp.x - 32.0 and tsize > 13:
+			tsize -= 1
+			tw = font.get_string_size(game.toast, HORIZONTAL_ALIGNMENT_LEFT, -1, tsize).x
+		draw_rect(Rect2(10, vp.y * 0.20 - tsize - 8, vp.x - 20, tsize + 20), Color(0, 0, 0, 0.35))
+		_center_text(vp.x * 0.5, vp.y * 0.20, game.toast, tsize, Color(1, 0.95, 0.75, 0.98), vp.x - 32.0)
 	if game.prompt != "":
 		_center_text(vp.x * 0.5, vp.y * 0.80, game.prompt, 20, Color(1, 1, 1, 0.95), vp.x)
 
@@ -197,4 +203,4 @@ func _draw() -> void:
 		draw_circle(hint, 52, Color(0.04, 0.10, 0.06, 0.26))
 		draw_arc(hint, 52, 0, TAU, 40, Color(1, 1, 1, 0.65), 3.0)
 		draw_circle(hint, 20, Color(0.10, 0.28, 0.14, 0.55))
-	_version_pill(Vector2(vp.x - 58, vp.y - 26), "v0.2.2", 18)
+	_version_pill(Vector2(vp.x - 58, vp.y - 26), "v0.2.3", 18)

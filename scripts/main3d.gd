@@ -1,5 +1,5 @@
 extends Node3D
-## HATCHLING — Godot 3D (v0.2.2). Jurassic-valley rebuild of the 2D M1 slice.
+## HATCHLING — Godot 3D (v0.2.3). Jurassic-valley rebuild of the 2D M1 slice.
 ## Same scope: grow through 4 stages, eat/drink, trike herd + compy prey +
 ## raptor hunters, day/night. Original procedural models/materials only.
 
@@ -51,6 +51,7 @@ var wild: Array = [] # dino dicts
 var overlay: Control
 var water_mat: StandardMaterial3D
 var tree_debug: Array = [] # {x,z,bottom} trunk bases, for grounding checks
+var terrain_mi: MeshInstance3D
 var time_alive := 0.0
 
 func stage_idx() -> int:
@@ -204,12 +205,18 @@ func _build_terrain() -> void:
 	var m := StandardMaterial3D.new()
 	m.vertex_color_use_as_albedo = true
 	m.roughness = 0.95
+	# v0.2.3: ground must never vanish. Double-sided so a camera dipping
+	# below a slope still sees terrain (not sky through culled backfaces),
+	# plus an explicit whole-valley AABB so frustum culling can't drop it.
+	m.cull_mode = BaseMaterial3D.CULL_DISABLED
 	mi.material_override = m
+	mi.custom_aabb = AABB(Vector3(-size / 2.0, -12.0, -size / 2.0), Vector3(size, 90.0, size))
+	terrain_mi = mi
 	add_child(mi)
 
 func _build_water() -> void:
 	water_mat = StandardMaterial3D.new()
-	water_mat.albedo_color = Color(0.01, 0.19, 0.33, 0.90)
+	water_mat.albedo_color = Color(0.01, 0.19, 0.33, 0.78)
 	water_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	water_mat.roughness = 0.18
 	water_mat.metallic = 0.05
@@ -497,7 +504,7 @@ func orbit_camera(delta_px: Vector2) -> void:
 	# Drag right -> camera orbits right around the player (back vector
 	# (sin yaw, cos yaw) swings toward +X). v0.2.0 had this inverted.
 	cam_yaw += delta_px.x * 0.0052
-	cam_pitch = clampf(cam_pitch + delta_px.y * 0.004, 0.10, 1.15)
+	cam_pitch = clampf(cam_pitch + delta_px.y * 0.004, 0.18, 1.15)
 
 ## Joystick/keyboard input -> world movement yaw. Model faces -Z at yaw 0,
 ## so facing dir = (-sin yaw, -cos yaw). Camera sits at focus +
@@ -573,7 +580,7 @@ func debug_state() -> Dictionary:
 		"started": started, "player_pos": player_pos, "hp": hp, "hunger": hunger,
 		"thirst": thirst, "growth": growth, "stage": stage_name(),
 		"wild_total": wild.size(), "counts": counts, "ferns": ferns.size(),
-		"day": day, "day_t": day_t, "version": "0.2.2",
+		"day": day, "day_t": day_t, "version": "0.2.3",
 	}
 
 ## Verification: control directions + tree grounding, as numbers.
@@ -601,7 +608,16 @@ func debug_checks() -> Dictionary:
 		worst = maxf(worst, gap)
 		if gap > 0.01:
 			floating += 1
+	var spawn_h := height_at(24.0, 30.0)
 	return {"controls": dirs, "orbit_drag_right_yaw_delta": orbit_delta,
+		"terrain_aabb": str(terrain_mi.custom_aabb) if terrain_mi != null else "none",
+		"terrain_cull_disabled": terrain_mi != null and terrain_mi.material_override.cull_mode == BaseMaterial3D.CULL_DISABLED,
+		"spawn_pos": Vector3(24, spawn_h, 30), "spawn_height": spawn_h,
+		"spawn_above_water_m": spawn_h - WATER_Y,
+		"player_y": player_pos.y, "player_ground_h": height_at(player_pos.x, player_pos.z),
+		"cam_y": cam.position.y if cam != null else -999.0,
+		"cam_ground_h": height_at(cam.position.x, cam.position.z) if cam != null else -999.0,
+		"hp": hp,
 		"trees_checked": tree_debug.size(), "trees_floating": floating,
 		"worst_trunk_gap_m": worst, "fog_density": env.environment.fog_density,
 		"ambient_energy": env.environment.ambient_light_energy,
@@ -711,8 +727,9 @@ func _update_stats(delta: float) -> void:
 	elif hunger > 45.0 and thirst > 45.0:
 		hp = minf(100.0, hp + delta * 1.1)
 	if hp <= 0.0:
+		hp = 0.0
 		dead_t = 2.4
-		_show_toast("You didn't make it… a new hatchling stirs")
+		_show_toast("You didn't make it…")
 
 func _respawn() -> void:
 	growth = maxf(0.0, growth * 0.5)
@@ -721,6 +738,8 @@ func _respawn() -> void:
 	thirst = 80.0
 	player_pos = Vector3(24, 0, 30)
 	player_pos.y = height_at(player_pos.x, player_pos.z)
+	_place(player_parts, player_pos, player_yaw, STAGE_SCALE[stage_idx()])
+	_update_camera(0.0) # snap: never lerp the camera through terrain
 	_show_toast("Day %d — a new %s" % [day, stage_name()])
 
 func _is_night() -> bool:
@@ -823,7 +842,7 @@ func _update_raptor(d: Dictionary, delta: float, night: bool, dist_player: float
 			if prey_d < 2.6 and float(d["bite_cd"]) <= 0.0:
 				d["bite_cd"] = 1.1
 				if prey_is_player:
-					hp -= 9.0
+					hp = maxf(0.0, hp - 9.0)
 					_show_toast("A raptor bit you! Run!")
 				else:
 					_kill_prey(prey_pos)
@@ -908,7 +927,7 @@ func _update_sun() -> void:
 	e.fog_density = lerpf(0.0016, 0.00055, day_amt) + dusk_amt * 0.00035
 	e.ambient_light_energy = lerpf(0.26, 0.42, day_amt)
 	if water_mat != null:
-		water_mat.albedo_color = Color(0.01, 0.06, 0.13, 0.90).lerp(Color(0.01, 0.19, 0.33, 0.90), day_amt)
+		water_mat.albedo_color = Color(0.01, 0.06, 0.13, 0.80).lerp(Color(0.01, 0.19, 0.33, 0.78), day_amt)
 
 func _update_camera(delta: float) -> void:
 	var stage_s: float = STAGE_SCALE[stage_idx()]
@@ -921,9 +940,13 @@ func _update_camera(delta: float) -> void:
 		cam_pitch = 0.34
 	var back := Vector3(sin(cam_yaw) * cos(cam_pitch), sin(cam_pitch), cos(cam_yaw) * cos(cam_pitch))
 	var want := focus + back * (cam_dist if started else 46.0)
-	want.y = maxf(want.y, height_at(want.x, want.z) + 1.4)
+	want.y = maxf(want.y, height_at(want.x, want.z) + 2.2)
 	if delta > 0.0 and cam.position.length() > 0.1:
 		cam.position = cam.position.lerp(want, clampf(delta * 5.0, 0.0, 1.0))
 	else:
 		cam.position = want
+	# Hard floor: the lerped camera may never sit under the terrain
+	# (that was the v0.2.2 'ground is gone' death-frame view).
+	cam.position.y = maxf(cam.position.y, height_at(cam.position.x, cam.position.z) + 1.6)
+	cam.position.y = maxf(cam.position.y, WATER_Y + 1.2)
 	cam.look_at(focus, Vector3.UP)
