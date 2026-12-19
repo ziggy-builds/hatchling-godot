@@ -25,6 +25,7 @@ await call('validate_script', { projectPath: proj, scriptPath: 'scripts/main3d.g
 await call('validate_script', { projectPath: proj, scriptPath: 'scripts/overlay3d.gd' });
 await call('validate_script', { projectPath: proj, scriptPath: 'scripts/dino_model.gd' });
 await call('validate_script', { projectPath: proj, scriptPath: 'scripts/species.gd' });
+await call('validate_script', { projectPath: proj, scriptPath: 'scripts/dino_factory.gd' });
 await call('run_project', { projectPath: proj, headless: true, waitForBridge: true });
 await sleep(1500);
 await call('game_eval', { code: 'var s = get_tree().current_scene\ns.select_species("para")\ns.start_game()\nreturn s.debug_state()' });

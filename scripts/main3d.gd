@@ -1,5 +1,5 @@
 extends Node3D
-## HATCHLING — Godot 3D (v0.5.3). Jurassic-valley rebuild of the 2D M1 slice.
+## HATCHLING — Godot 3D (v0.5.4). Jurassic-valley rebuild of the 2D M1 slice.
 ## v0.5.2 (Cat, second ask: "Increase the button sizes"): decisively
 ## bigger touch cluster — BITE ~124px, unique attacks ~96px,
 ## SPRINT/EAT ~88px, joystick base ~160px on Cat's phone; cluster
@@ -1509,7 +1509,7 @@ func debug_state() -> Dictionary:
 		"started": started, "player_pos": player_pos, "hp": hp, "hunger": hunger,
 		"thirst": thirst, "growth": growth, "stage": stage_name(),
 		"wild_total": wild.size(), "counts": counts, "ferns": ferns.size(),
-		"day": day, "day_t": day_t, "version": "0.5.3",
+		"day": day, "day_t": day_t, "version": "0.5.4",
 		"player_species": player_species, "selected_species": selected_species,
 		"diet": P()["diet"], "meats": meats.size(),
 		"hp_max": hp_max(), "hunger_cap": hunger_cap(), "thirst_cap": thirst_cap(),
@@ -1735,7 +1735,9 @@ func debug_dino_checks() -> Dictionary:
 		var sp: String = parts["species"]
 		if not by_species.has(sp):
 			by_species[sp] = {"count": 0, "clips": (parts["clips"] as Dictionary).keys(),
-				"base_scale": parts["base_scale"], "procedural": parts["procedural"]}
+				"base_scale": parts["base_scale"], "procedural": parts["procedural"],
+				"part_count": int(parts.get("part_count", 0)),
+				"compy_v2": bool(parts.get("compy_v2", false))}
 		by_species[sp]["count"] = int(by_species[sp]["count"]) + 1
 		if parts.get("anim") != null:
 			animated += 1
@@ -2562,11 +2564,12 @@ func _update_player(delta: float) -> void:
 		elif attack_motion_kind == "screech":
 			root.position.x += sin(time_alive * 55.0) * 0.05
 	if player_parts.get("anim") != null:
-		DinoModel.update_anim(player_parts, player_speed_now, delta, 0.0, attack_clip if attack_t > 0.0 else "")
+		DinoModel.update_anim(player_parts, player_speed_now, delta, 0.0, ("screech" if attack_motion_kind == "screech" and attack_motion_t > 0.0 else attack_clip) if attack_t > 0.0 else "")
 	else: # procedural compy player: code gait like wild compys
 		DinoFactory.animate(player_parts, player_phase,
 			clampf(player_speed_now / 9.0, 0.0, 1.0), graze_amt,
-			time_alive + player_phase, player_lean, player_pitch)
+			time_alive + player_phase, player_lean, player_pitch,
+			("screech" if attack_motion_kind == "screech" and attack_motion_t > 0.0 else attack_clip) if attack_t > 0.0 else "")
 	# Species senses (v0.5.0): prey hears/smells raptors, trike watches
 	# the herd, raptor smells prey.
 	sense_warning = ""
@@ -3065,12 +3068,17 @@ func _move_dino(d: Dictionary, desired: Vector3, speed: float, graze_target: flo
 		d["anim_override_t"] = float(d["anim_override_t"]) - delta
 		if float(d["anim_override_t"]) <= 0.0:
 			d["anim_override"] = ""
+	var dist_p := Vector2(player_pos.x - pos.x, player_pos.z - pos.z).length()
 	if d["parts"].get("anim") != null:
-		var dist_p := Vector2(player_pos.x - pos.x, player_pos.z - pos.z).length()
 		DinoModel.update_anim(d["parts"], spd, delta, dist_p, String(d["anim_override"]))
-	else: # procedural compy keeps code gait
+	else: # procedural compy keeps code gait; detail LOD beyond 55m
+		if d["parts"].has("detail"):
+			var show_detail := dist_p < 55.0
+			for n in d["parts"]["detail"]:
+				(n as Node3D).visible = show_detail
 		DinoFactory.animate(d["parts"], float(d["phase"]), clampf(spd / 9.0, 0.0, 1.0),
-			float(d["graze"]), time_alive + float(d["phase"]), lean, 0.0)
+			float(d["graze"]), time_alive + float(d["phase"]), lean, 0.0,
+			String(d["anim_override"]))
 
 func _update_sun() -> void:
 	# day_t 0.25 sunrise, 0.5 noon, 0.75 sunset

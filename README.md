@@ -11,9 +11,20 @@ watch the tree line — wild raptors hunt at dusk, trike herds defend their own,
 compys zigzag away, and your own kind (herd/flock/pack) stays close.
 4-minute day/night cycle with dawn gold, dusk orange, and moonlit nights.
 
-Version: v0.5.3
+Version: v0.5.4
 
 ## Changelog
+- v0.5.4 (2026-12-19, Cat: "Give the compy the same build upgrade
+  treatment as the other 3 species"): no verifiable CC0 rigged
+  compy exists (Quaternius pack has none; alternatives paid or
+  unclear-license), so the compy got a high-standard articulated
+  procedural rebuild: jointed hips/knees/ankles with clawed toes,
+  arms with claw hands, S-neck, snapping jaw, 5-segment striped
+  tail, belly/dorsal-stripe/flank-spot patterning, eyes with
+  highlights. Gait: knee-bend swing, counter-swing arms, tail
+  counter-sway, head bob, breathing idle, alert head scanning,
+  graze nibbling; poses for nip/pounce/screech. 63 parts; detail
+  parts LOD-hidden beyond 55m for the wild flock.
 - v0.5.3 (2026-12-19, Cat: "Slow the hunger and thirst drain"):
   all hunger/thirst drains scaled ~0.55x in species.gd, species
   ratios preserved. Para 0.55/0.80 -> 0.30/0.44 (full-to-empty

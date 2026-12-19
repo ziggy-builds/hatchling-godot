@@ -35,5 +35,7 @@ shader and height function here are original to this project.
 
 ## Everything else
 
-World, terrain, vegetation, Compsognathus model, code and audio-free systems
-are original to this project. Engine: Godot 4.8 (MIT).
+World, terrain, vegetation, Compsognathus model (v0.5.4 articulated
+procedural rebuild — no CC0 rigged compy was available; paid/unclear-
+license packs were rejected), code and audio-free systems are original
+to this project. Engine: Godot 4.8 (MIT).
