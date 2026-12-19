@@ -1,5 +1,11 @@
 extends Node3D
-## HATCHLING — Godot 3D (v0.5.0). Jurassic-valley rebuild of the 2D M1 slice.
+## HATCHLING — Godot 3D (v0.5.1). Jurassic-valley rebuild of the 2D M1 slice.
+## v0.5.1 (Cat: "Each dinosaur needs the default bite and then 2 attacks
+## unique to their species with dedicated buttons"): 3-attack kits from
+## species.gd — Para Bite/Kick/Charge, Trike Bite/Gore/Stomp, Compy
+## Bite/Pounce/Screech, Raptor Bite/Pounce/Slash — dedicated buttons,
+## stamina+cooldown gated, effects (knockback/slow/stun/bleed/latch/
+## startle/knockdown), dash/leap motion, wild AI uses its kit too.
 ## v0.5.0 (Cat: "Add a dinosaur selection screen making all 4 species
 ## playable"): Para/Trike/Compy/Raptor all playable from a selection
 ## screen, fully data-driven from species.gd — diet (ferns vs meat
@@ -52,8 +58,23 @@ var sense_warning := "" # species senses: threat heard / prey smelled
 var growth := 0.0 # 0..300 across stages
 var graze_amt := 0.0
 var dead_t := 0.0
-var bite_cd := 0.0 # v0.3.3 BITE cooldown (s), anti-spam
-var attack_t := 0.0 # attack-clip override timer while biting
+var bite_cd := 0.0 # legacy alias of attack_cds[0], kept for debug/state
+var attack_cds := [0.0, 0.0, 0.0] # v0.5.1 per-attack cooldowns
+var attack_t := 0.0 # attack-clip override timer while attacking
+var attack_clip := "attack" # clip for current override (attack/jump)
+var attack_lock_t := 0.0 # global 0.5s between any two attacks (no burst rotation)
+var attack_motion_t := 0.0 # dash/leap/stomp-pulse timer
+var attack_motion_kind := "" # dash/leap/stomp/screech visual motion
+var player_stun_t := 0.0 # pinned/knocked down: input ignored
+var player_slow_t := 0.0
+var player_slow_mult := 1.0
+var player_bleed_t := 0.0
+var player_bleed_dps := 0.0
+var latch_target: Dictionary = {} # compy latch: wild dino being ridden
+var latch_t := 0.0
+var last_sound_hook := "" # v0.5.1 sound-ready hook (no audio yet)
+var _key_prev := {} # edge-triggered attack keys
+signal attack_sound(hook: String, pos: Vector3)
 var eat_cd := 0.0 # EAT/DRINK repeat gate (hold-repeat + key polling)
 
 # Camera
@@ -280,8 +301,15 @@ func _reset_player() -> void:
 	stamina = stamina_pool()
 	dead_t = 0.0
 	bite_cd = 0.0
+	attack_cds = [0.0, 0.0, 0.0]
+	attack_lock_t = 0.0
 	attack_t = 0.0
 	eat_cd = 0.0
+	player_stun_t = 0.0
+	player_slow_t = 0.0
+	player_bleed_t = 0.0
+	latch_target = {}
+	latch_t = 0.0
 	player_pos = Vector3(24, 0, 30)
 	player_pos.y = height_at(player_pos.x, player_pos.z)
 	player_y_smooth = player_pos.y
@@ -1049,6 +1077,9 @@ func _add_wild(species: String, pos: Vector3, scl: float) -> void:
 		"hunger": float(st["hunger_cap"]) * rng.randf_range(0.65, 0.95),
 		"thirst": float(st["thirst_cap"]) * rng.randf_range(0.65, 0.95),
 		"hunt_t": 0.0, "bite_cd": 0.0, "atk_cd": 0.0, "flee_t": 0.0,
+		"atk1_cd": 0.0, "atk2_cd": 0.0, "stun_t": 0.0, "slow_t": 0.0,
+		"slow_mult": 1.0, "bleed_t": 0.0, "bleed_dps": 0.0,
+		"latch_t": 0.0, "latch_dps": 0.0, "startle_t": 0.0,
 		"graze": 0.0, "prey": null, "vel": Vector3.ZERO,
 		"anim_override": "", "anim_override_t": 0.0,
 	}
@@ -1135,51 +1166,184 @@ func _near_water(pos: Vector3) -> bool:
 func _in_deep_water(pos: Vector3) -> bool:
 	return height_at(pos.x, pos.z) < -0.7
 
-const BITE_RANGE := 4.0
+## --- Attack kits (v0.5.1) -------------------------------------------
+## Every species: slot 0 = default BITE, slots 1-2 = unique attacks,
+## all numbers from species.gd "attacks". Dedicated buttons (overlay),
+## keyboard Space/F = bite, Q = unique1, R = unique2 (1/2/3 also work).
+## Stamina + per-attack cooldowns prevent rotation spam; uniques are
+## situational (space/AoE/escape/DoT), not strictly better than bite.
+
+func attack_def(slot: int) -> Dictionary:
+	return Species.attack(player_species, slot)
 
 func bite_cooldown() -> float:
-	return float(P()["attack_cd"])
+	return float(attack_def(0)["cooldown"])
+
+func attack_cd_frac(slot: int) -> float:
+	return clampf(float(attack_cds[slot]) / float(attack_def(slot)["cooldown"]), 0.0, 1.0)
 
 func bite_cd_frac() -> float:
-	return clampf(bite_cd / bite_cooldown(), 0.0, 1.0)
+	return attack_cd_frac(0)
 
-## Attack button (v0.3.3 BITE; v0.5.0 species attack): para kick, trike
-## gore, compy nip, raptor bite — damage/knockback/cooldown all from
-## the species table, scaled by growth stage. A kill leaves a meat
-## carcass. Works while moving/orbiting/sprinting (multi-touch).
-func try_bite() -> bool:
-	if not started or dead_t > 0.0 or bite_cd > 0.0:
-		return false
-	bite_cd = bite_cooldown()
-	attack_t = 0.55
+func attack_affordable(slot: int) -> bool:
+	return stamina >= float(attack_def(slot)["stamina"])
+
+func _sound_hook(hook: String, pos: Vector3) -> void:
+	# Sound-ready hook: no audio yet, future pass connects here.
+	last_sound_hook = hook
+	attack_sound.emit(hook, pos)
+
+## Apply an attack's status effect to a wild dino.
+func _apply_effect_wild(d: Dictionary, atk: Dictionary, dmg_mult: float = 1.0) -> void:
+	var eff := String(atk["effect"])
+	var dur := float(atk["effect_dur"])
+	var power := float(atk["effect_power"])
+	var mass := float(Species.get_species(d["species"])["mass"])
+	match eff:
+		"slow":
+			d["slow_t"] = maxf(float(d["slow_t"]), dur)
+			d["slow_mult"] = minf(float(d["slow_mult"]), power)
+		"stun", "knockdown":
+			# Big dinos shrug off full stun: slowed instead (fairness).
+			if mass < 500.0:
+				d["stun_t"] = maxf(float(d["stun_t"]), dur)
+			else:
+				d["slow_t"] = maxf(float(d["slow_t"]), dur)
+				d["slow_mult"] = minf(float(d["slow_mult"]), 0.45)
+		"bleed":
+			d["bleed_t"] = maxf(float(d["bleed_t"]), dur)
+			d["bleed_dps"] = maxf(float(d["bleed_dps"]), power * dmg_mult)
+			d["slow_t"] = maxf(float(d["slow_t"]), dur * 0.6) # wounded limp
+			d["slow_mult"] = minf(float(d["slow_mult"]), 0.78)
+		"latch":
+			d["latch_t"] = maxf(float(d["latch_t"]), dur)
+			d["latch_dps"] = maxf(float(d["latch_dps"]), power * dmg_mult)
+		"startle":
+			d["startle_t"] = maxf(float(d["startle_t"]), dur)
+
+## Damage + knockback + effect on one wild dino from a player attack.
+## Returns true if it died (carcass + respawn handled).
+func _hit_wild(d: Dictionary, atk: Dictionary, dmg_mult: float) -> bool:
+	var tst: Dictionary = Species.get_species(d["species"])
+	var dmg := float(atk["damage"]) * dmg_mult
+	d["hp"] = float(d["hp"]) - Species.damage_taken(d["species"], dmg)
+	var away := Vector3(d["pos"].x - player_pos.x, 0, d["pos"].z - player_pos.z)
+	away = away.normalized() if away.length() > 0.01 else Vector3(-sin(player_yaw), 0, -cos(player_yaw))
+	# Knockback: table m/s, mass-scaled so a trike barely budges and a
+	# compy flies (capped). Kick/stomp are the big space-makers.
+	var mass_k := clampf(sqrt(float(P()["mass"]) / float(tst["mass"])), 0.25, 3.0)
+	d["vel"] = away * clampf(float(atk["knockback"]) * mass_k, 0.0, 16.0)
+	_apply_effect_wild(d, atk, dmg_mult)
+	if float(d["hp"]) <= 0.0:
+		_show_toast("You killed the %s!" % tst["name"])
+		if latch_target == d:
+			latch_target = {}
+			latch_t = 0.0
+		_kill_wild(d)
+		return true
+	if d["species"] in ["raptor", "compy"] and String(atk["effect"]) != "latch":
+		d["flee_t"] = maxf(float(d["flee_t"]), 2.5)
+	return false
+
+## Nearest wild dino in an attack's range/arc from the player.
+func _attack_target(atk: Dictionary) -> Dictionary:
 	var facing := Vector2(-sin(player_yaw), -cos(player_yaw))
-	var reach := BITE_RANGE + float(P()["radius"])
+	var reach := float(atk["range"]) + float(P()["radius"])
 	var best: Dictionary = {}
 	var best_d := reach
 	for d in wild:
 		var to := Vector2(d["pos"].x - player_pos.x, d["pos"].z - player_pos.z)
 		var dist := to.length()
-		if dist < best_d and (dist < 1.6 or facing.dot(to.normalized()) > -0.15):
+		if dist < best_d and (dist < 1.6 or facing.dot(to.normalized()) > float(atk["arc_dot"])):
 			best_d = dist
 			best = d
+	return best
+
+## Fire attack slot 0/1/2. Works while steering/orbiting/sprinting.
+func try_attack(slot: int) -> bool:
+	if not started or dead_t > 0.0 or player_stun_t > 0.0:
+		return false
+	slot = clampi(slot, 0, 2)
+	var atk := attack_def(slot)
+	if float(attack_cds[slot]) > 0.0 or attack_lock_t > 0.0:
+		return false # cooldown/lockout: spam refused, cd does not reset
+	if stamina < float(atk["stamina"]):
+		_show_toast("Too tired for %s!" % String(atk["label"]))
+		return false
+	attack_cds[slot] = float(atk["cooldown"])
+	attack_lock_t = 0.5
+	bite_cd = float(attack_cds[0])
+	stamina = maxf(0.0, stamina - float(atk["stamina"]))
+	attack_t = 0.55
+	attack_clip = String(atk["anim"])
+	_sound_hook(String(atk["sound"]), player_pos)
+	var dmg_mult := float(Species.STAGE_DAMAGE_MULT[stage_idx()])
+	var facing3 := Vector3(-sin(player_yaw), 0, -cos(player_yaw))
+	var kind := String(atk["kind"])
+	if kind == "startle":
+		# Compy SCREECH: predators hesitate/flee, flock scatters.
+		attack_motion_kind = "screech"
+		attack_motion_t = 0.45
+		var hit_any := false
+		for d in wild:
+			var dist := Vector2(d["pos"].x - player_pos.x, d["pos"].z - player_pos.z).length()
+			if dist > float(atk["range"]):
+				continue
+			if d["species"] == "raptor":
+				_apply_effect_wild(d, atk)
+				d["flee_t"] = maxf(float(d["flee_t"]), 1.6)
+				d["hunt_t"] = minf(float(d["hunt_t"]), -3.0)
+				hit_any = true
+			elif d["species"] == "compy":
+				d["flee_t"] = maxf(float(d["flee_t"]), 1.2) # flock scatter
+		_show_toast("SCREECH!" + (" The raptor hesitates!" if hit_any else ""))
+		return true
+	if kind == "aoe":
+		# Trike STOMP: shockwave around you, falloff with distance.
+		attack_motion_kind = "stomp"
+		attack_motion_t = 0.5
+		var hits := 0
+		for d in wild.duplicate():
+			var dist := Vector2(d["pos"].x - player_pos.x, d["pos"].z - player_pos.z).length()
+			if dist <= float(atk["range"]) + float(Species.get_species(d["species"])["radius"]):
+				var fall := clampf(1.15 - dist / float(atk["range"]) * 0.55, 0.45, 1.0)
+				_hit_wild(d, atk, dmg_mult * fall)
+				hits += 1
+		_show_toast("STOMP!" if hits == 0 else "STOMP hit %d!" % hits)
+		return true
+	# Single-target: bite / kick / charge / gore / pounce / slash.
+	var best := _attack_target(atk)
+	# Dash/leap motion toward target (or facing on a whiff): charge and
+	# pounces close distance even when they miss, so they double as
+	# escape/mobility tools. Compy pounce latches on a hit.
+	if float(atk["dash"]) > 0.0:
+		var dir := facing3
+		if not best.is_empty():
+			var to := Vector3(best["pos"].x - player_pos.x, 0, best["pos"].z - player_pos.z)
+			if to.length() > 0.01:
+				dir = to.normalized()
+				player_yaw = atan2(-dir.x, -dir.z)
+		player_vel = dir * float(atk["dash"])
+		attack_motion_kind = "leap" if String(atk["id"]) == "pounce" else "dash"
+		attack_motion_t = 0.42
 	if best.is_empty():
-		return true # whiff: clip + cooldown still apply, no spam
+		return true # whiff: clip + cooldown + stamina still apply
 	var tst: Dictionary = Species.get_species(best["species"])
-	var dmg := float(P()["damage"]) * float(Species.STAGE_DAMAGE_MULT[stage_idx()])
-	best["hp"] = float(best["hp"]) - Species.damage_taken(best["species"], dmg)
-	var away := Vector3(best["pos"].x - player_pos.x, 0, best["pos"].z - player_pos.z)
-	away = away.normalized() if away.length() > 0.01 else Vector3(-sin(player_yaw), 0, -cos(player_yaw))
-	# Mass knockback, capped so a compy doesn't leave the valley.
-	var kb := clampf(float(P()["mass"]) / float(tst["mass"]) * 0.22, 1.2, 14.0)
-	best["vel"] = away * kb
-	if float(best["hp"]) <= 0.0:
-		_show_toast("You killed the %s!" % tst["name"])
-		_kill_wild(best)
+	if String(atk["effect"]) == "latch":
+		latch_target = best
+		latch_t = float(atk["effect_dur"])
+		_show_toast("Latched onto the %s!" % tst["name"])
+	elif String(atk["id"]) == "charge":
+		player_stun_t = 0.0 # charge breaks a raptor's grip/pin
+		_show_toast("CHARGE hit the %s!" % tst["name"])
 	else:
-		if best["species"] in ["raptor", "compy"]:
-			best["flee_t"] = 2.5
-		_show_toast("Your %s hit the %s!" % [String(P()["attack_name"]).to_lower(), tst["name"]])
+		_show_toast("Your %s hit the %s!" % [String(atk["label"]).to_lower(), tst["name"]])
+	_hit_wild(best, atk, dmg_mult)
 	return true
+
+## Legacy entry point (keyboard Space/F, old debug calls): default bite.
+func try_bite() -> bool:
+	return try_attack(0)
 
 ## A wild dino dies: meat carcass where it fell, individual respawns
 ## far away at full stats so the ecosystem total holds (v0.5.0).
@@ -1195,6 +1359,11 @@ func _kill_wild(d: Dictionary) -> void:
 	d["stamina"] = float(st["stamina_pool"])
 	d["vel"] = Vector3.ZERO
 	d["flee_t"] = 0.0
+	d["stun_t"] = 0.0
+	d["slow_t"] = 0.0
+	d["bleed_t"] = 0.0
+	d["latch_t"] = 0.0
+	d["startle_t"] = 0.0
 	d["hunt_t"] = 0.0
 	d["state"] = "graze"
 	_place(d["parts"], p, float(d["yaw"]), float(d["scale"]))
@@ -1335,12 +1504,14 @@ func debug_state() -> Dictionary:
 		"started": started, "player_pos": player_pos, "hp": hp, "hunger": hunger,
 		"thirst": thirst, "growth": growth, "stage": stage_name(),
 		"wild_total": wild.size(), "counts": counts, "ferns": ferns.size(),
-		"day": day, "day_t": day_t, "version": "0.5.0",
+		"day": day, "day_t": day_t, "version": "0.5.1",
 		"player_species": player_species, "selected_species": selected_species,
 		"diet": P()["diet"], "meats": meats.size(),
 		"hp_max": hp_max(), "hunger_cap": hunger_cap(), "thirst_cap": thirst_cap(),
 		"stamina": stamina, "stamina_pool": stamina_pool(),
-		"bite_cd": bite_cd, "attack_t": attack_t,
+		"bite_cd": bite_cd, "attack_cds": attack_cds.duplicate(),
+		"attack_kit": P()["attacks"].map(func(a): return a["label"]),
+		"attack_t": attack_t, "last_sound_hook": last_sound_hook,
 		"look_sens": look_sens,
 		"sprint_held": overlay.sprint_held if overlay != null else false,
 		"joy_vec": overlay.joy_vec if overlay != null else Vector2.ZERO,
@@ -1710,14 +1881,17 @@ func debug_playable_checks() -> Dictionary:
 			player_pos = Vector3(24, height_at(24, 30), 30)
 		debug_force_eat()
 		var ate := hunger > hunger0 and growth > growth0
-		# Attack: cooldown from table, clip/cooldown engage.
-		bite_cd = 0.0
+		# Attack: bite cooldown from kit table, clip/cooldown engage.
+		attack_cds = [0.0, 0.0, 0.0]
+		attack_lock_t = 0.0
+		stamina = stamina_pool()
 		var bit := try_bite()
-		var cd_ok := absf(bite_cd - float(st["attack_cd"])) < 0.001
+		var cd_ok := absf(float(attack_cds[0]) - float(st["attacks"][0]["cooldown"])) < 0.001
 		out[id] = {
 			"player_species": player_species, "model_species": player_parts["species"],
 			"procedural": player_parts["procedural"], "diet": st["diet"],
 			"difficulty": st["difficulty"], "attack": st["attack_name"],
+			"kit": st["attacks"].map(func(a): return a["label"]),
 			"hp_max": hp_max(), "hunger_cap": hunger_cap(),
 			"thirst_cap": thirst_cap(), "stamina_pool": stamina_pool(),
 			"player_scale": player_scale(), "wild_total": wild.size(),
@@ -1766,6 +1940,147 @@ func debug_playable_checks() -> Dictionary:
 	debug_start_as("para")
 	return out
 
+## Verification: attack kits (v0.5.1). For each species, start through
+## the real path, place a target in front, fire all 3 attacks through
+## try_attack, assert cooldown/stamina/damage/effect/motion/sound hook.
+## Plus balance sims from table numbers. Restores Para after.
+func debug_attack_checks() -> Dictionary:
+	var out := {}
+	var sane := true
+	var fails: Array = []
+	for id in Species.ORDER:
+		debug_start_as(id)
+		var kit: Array = Species.attacks(id)
+		var facing := Vector3(-sin(player_yaw), 0, -cos(player_yaw))
+		# Target: a raptor for para/trike/compy (threat), a compy for
+		# the raptor player (prey). Screech needs a raptor in range.
+		var target: Dictionary = {}
+		for d in wild:
+			if d["species"] == ("compy" if id == "raptor" else "raptor"):
+				target = d
+				break
+		var slots := {}
+		for slot in 3:
+			var atk: Dictionary = kit[slot]
+			attack_cds = [0.0, 0.0, 0.0]
+			attack_lock_t = 0.0
+			stamina = stamina_pool()
+			player_vel = Vector3.ZERO
+			player_stun_t = 0.0
+			latch_target = {}
+			latch_t = 0.0
+			# Reset target in front, full HP, no effects.
+			target["pos"] = player_pos + facing * 3.0
+			target["pos"].y = height_at(target["pos"].x, target["pos"].z)
+			target["hp"] = float(Species.get_species(target["species"])["hp"])
+			target["vel"] = Vector3.ZERO
+			for k in ["stun_t", "slow_t", "bleed_t", "latch_t", "startle_t", "flee_t"]:
+				target[k] = 0.0
+			target["slow_mult"] = 1.0
+			var hp0 := float(target["hp"])
+			var stam0 := stamina
+			var fired := try_attack(slot)
+			var dmg_done := hp0 - float(target["hp"])
+			slots[str(slot)] = {
+				"label": atk["label"], "fired": fired,
+				"cd": float(attack_cds[slot]), "cd_table": float(atk["cooldown"]),
+				"stamina_spent": stam0 - stamina,
+				"damage_done": dmg_done,
+				"target_vel": (target["vel"] as Vector3).length(),
+				"player_vel": player_vel.length(),
+				"stun_t": float(target["stun_t"]), "slow_t": float(target["slow_t"]),
+				"bleed_t": float(target["bleed_t"]), "latch_t": float(target["latch_t"]),
+				"startle_t": float(target["startle_t"]),
+				"sound": last_sound_hook,
+			}
+			var sane_before := sane
+			sane = sane and fired
+			sane = sane and absf(float(attack_cds[slot]) - float(atk["cooldown"])) < 0.001
+			sane = sane and absf((stam0 - stamina) - float(atk["stamina"])) < 0.01
+			sane = sane and last_sound_hook == String(atk["sound"])
+			if String(atk["kind"]) == "startle":
+				sane = sane and float(target["startle_t"]) > 0.0
+			elif float(atk["damage"]) > 0.0:
+				sane = sane and dmg_done > 0.0
+			match String(atk["effect"]):
+				"slow": sane = sane and float(target["slow_t"]) > 0.0
+				"bleed": sane = sane and float(target["bleed_t"]) > 0.0
+				"latch": sane = sane and float(target["latch_t"]) > 0.0 and latch_t > 0.0
+				"stun", "knockdown":
+					sane = sane and (float(target["stun_t"]) > 0.0 or float(target["slow_t"]) > 0.0)
+			if float(atk["dash"]) > 0.0:
+				sane = sane and player_vel.length() > 5.0
+			if sane_before and not sane:
+				fails.append("%s slot %d" % [id, slot])
+		# Spam + stamina gates: on cooldown refused; broke refused.
+		attack_cds = [float(kit[0]["cooldown"]), 0.0, 0.0]
+		attack_lock_t = 0.0
+		var spam_refused := not try_attack(0)
+		attack_cds = [0.0, 0.0, 0.0]
+		attack_lock_t = 0.5
+		spam_refused = spam_refused and not try_attack(1) # global lockout
+		attack_lock_t = 0.0
+		stamina = 0.0
+		var broke_refused := not try_attack(1)
+		sane = sane and spam_refused and broke_refused
+		out[id] = {"kit": kit.map(func(a): return a["label"]), "slots": slots,
+			"spam_refused": spam_refused, "broke_refused": broke_refused,
+			"rotation_stamina": float(kit[0]["stamina"]) + float(kit[1]["stamina"]) + float(kit[2]["stamina"]),
+			"stamina_pool": stamina_pool()}
+	# Balance sims (adult numbers, armour applied, bleed totalled).
+	var rk: Array = Species.attacks("raptor")
+	var compy_hp := float(Species.get_species("compy")["hp"])
+	# Raptor optimal rotation vs compy: pounce, bite, slash(+bleed), bite...
+	var t := 0.0
+	var dealt := 0.0
+	var cds := [0.0, 0.0, 0.0]
+	var lock := 0.0
+	var bleed_left := 0.0
+	var dt := 0.05
+	while dealt < compy_hp and t < 30.0:
+		for slot in [1, 2, 0]:
+			if cds[slot] <= 0.0 and lock <= 0.0:
+				dealt += Species.damage_taken("compy", float(rk[slot]["damage"]))
+				cds[slot] = float(rk[slot]["cooldown"])
+				lock = 0.5
+				if String(rk[slot]["effect"]) == "bleed":
+					bleed_left = float(rk[slot]["effect_dur"]) * float(rk[slot]["effect_power"])
+				break
+		if bleed_left > 0.0:
+			var tick := minf(bleed_left, float(rk[2]["effect_power"]) * dt)
+			dealt += tick
+			bleed_left -= tick
+		lock = maxf(0.0, lock - dt)
+		for i in 3:
+			cds[i] = maxf(0.0, cds[i] - dt)
+		t += dt
+	var tk: Array = Species.attacks("trike")
+	var gore_dmg := Species.damage_taken("raptor", float(tk[1]["damage"])) \
+		+ float(tk[1]["effect_power"]) * float(tk[1]["effect_dur"])
+	var stomp_dmg := Species.damage_taken("raptor", float(tk[2]["damage"]))
+	var ck: Array = Species.attacks("compy")
+	var pk: Array = Species.attacks("para")
+	out["balance"] = {
+		"raptor_kill_compy_rotation_s": t,
+		"trike_gore_total_vs_raptor": gore_dmg,
+		"trike_stomp_vs_raptor": stomp_dmg,
+		"trike_kit_vs_raptor_total": gore_dmg + stomp_dmg
+			+ Species.damage_taken("raptor", float(tk[0]["damage"])),
+		"raptor_hp": float(Species.get_species("raptor")["hp"]),
+		"compy_escape_gap_m": float(ck[1]["dash"]) * 0.42
+			+ Species.sprint_top("compy") * float(ck[2]["effect_dur"]),
+		"para_kick_knockback_vs_raptor": clampf(float(pk[1]["knockback"])
+			* clampf(sqrt(2500.0 / 70.0), 0.25, 3.0), 0.0, 16.0),
+	}
+	sane = sane and t > 0.8 and t < 12.0 # kill takes a rotation, not one button
+	sane = sane and float(out["balance"]["trike_kit_vs_raptor_total"]) \
+		> float(out["balance"]["raptor_hp"]) * 0.5 # defence hurts, doesn't delete
+	sane = sane and float(out["balance"]["compy_escape_gap_m"]) > 12.0
+	out["sane"] = sane
+	out["fails"] = fails
+	debug_start_as("para")
+	return out
+
 ## Verification: true multi-touch + responsiveness (v0.3.3). Synthetic
 ## touch events are injected through overlay._input — the exact handlers
 ## real fingers use. Asserts joystick+orbit+SPRINT+EAT+BITE concurrency,
@@ -1801,8 +2116,10 @@ func debug_multitouch_checks() -> Dictionary:
 	for d in wild:
 		wild_save.append([d["hp"], d["vel"], d["flee_t"]])
 	bite_cd = 0.0
+	attack_cds = [0.0, 0.0, 0.0]
 	attack_t = 0.0
 	eat_cd = 0.0
+	stamina = stamina_pool()
 	var sens_save := look_sens
 	look_sens = 1.0 # pin: orbit delta assertions assume default sensitivity
 	var r := {}
@@ -1844,6 +2161,18 @@ func debug_multitouch_checks() -> Dictionary:
 	_synth_touch(6, overlay.btn_bite.get_center(), true)
 	r["bite_spam_refused"] = bite_cd <= cd_before + 0.001
 	_synth_touch(6, overlay.btn_bite.get_center(), false)
+	# 5b) Unique attack buttons while steering/orbiting/sprinting:
+	# both fire, cooldowns engage, held state concurrent.
+	_synth_touch(8, overlay.btn_atk1.get_center(), true)
+	r["atk1_concurrent"] = overlay.attack_held[1] and overlay.joy_active and overlay.sprint_held and overlay.orbit_id == 3
+	r["atk1_cd"] = float(attack_cds[1])
+	_synth_touch(9, overlay.btn_atk2.get_center(), true)
+	r["atk2_concurrent"] = overlay.attack_held[2] and overlay.attack_held[1] and overlay.joy_active
+	r["atk2_cd"] = float(attack_cds[2])
+	_synth_touch(8, overlay.btn_atk1.get_center(), false)
+	_synth_touch(9, overlay.btn_atk2.get_center(), false)
+	r["atk_release_independence"] = not overlay.attack_held[1] and not overlay.attack_held[2] \
+		and overlay.joy_active and overlay.sprint_held and overlay.orbit_id == 3
 	# 6) Release independence: SPRINT off -> joy+orbit live; orbit still
 	#    drags; joy off -> orbit live; orbit off -> all clear.
 	_synth_touch(2, overlay.btn_sprint.get_center(), false)
@@ -1877,6 +2206,7 @@ func debug_multitouch_checks() -> Dictionary:
 	sprint_amt = save["sprint_amt"]
 	stamina = save["stamina"]
 	bite_cd = 0.0
+	attack_cds = [0.0, 0.0, 0.0]
 	attack_t = 0.0
 	eat_cd = 0.0
 	look_sens = sens_save
@@ -1911,7 +2241,8 @@ func debug_layout_checks() -> Dictionary:
 		var mm_rect := Rect2(lay["mm_center"] - Vector2(mm_r, mm_r), Vector2(mm_r, mm_r) * 2.0)
 		var joy_r: float = lay["joy_hint_radius"]
 		var joy_rect := Rect2(lay["joy_hint_center"] - Vector2(joy_r, joy_r), Vector2(joy_r, joy_r) * 2.0)
-		var btns: Array = [lay["btn_bite"], lay["btn_sprint"], lay["btn_eat"]]
+		var btns: Array = [lay["btn_bite"], lay["btn_atk1"], lay["btn_atk2"],
+			lay["btn_sprint"], lay["btn_eat"]]
 		var inside := true
 		var clear := true
 		for b in btns:
@@ -1923,15 +2254,20 @@ func debug_layout_checks() -> Dictionary:
 				clear = clear and not b.intersects(bar)
 		# v0.3.6 cluster: circles must not crowd each other (>=12px clear
 		# gap between edges) and must meet minimum thumb sizes on phones.
-		var bc: Vector2 = lay["btn_bite_center"]
-		var sc: Vector2 = lay["btn_sprint_center"]
-		var ec: Vector2 = lay["btn_eat_center"]
 		var br: float = lay["bite_radius"]
 		var sr: float = lay["btn_radius"]
-		var gap_min := minf(bc.distance_to(sc) - br - sr,
-			minf(bc.distance_to(ec) - br - sr, sc.distance_to(ec) - sr - sr))
+		var ar: float = lay["atk_radius"]
+		# Pairwise edge gaps across all 5 cluster buttons (v0.5.1).
+		var centres: Array = [lay["btn_bite_center"], lay["btn_atk1_center"],
+			lay["btn_atk2_center"], lay["btn_sprint_center"], lay["btn_eat_center"]]
+		var radii: Array = [br, ar, ar, sr, sr]
+		var gap_min := 1e9
+		for i in 5:
+			for j in range(i + 1, 5):
+				gap_min = minf(gap_min, (centres[i] as Vector2).distance_to(centres[j])
+					- float(radii[i]) - float(radii[j]))
 		var phone := vp.x <= 1000.0 and vp.y <= 1000.0
-		var min_sizes_ok := (not phone) or (br * 2.0 >= 96.0 and sr * 2.0 >= 76.0 \
+		var min_sizes_ok := (not phone) or (br * 2.0 >= 92.0 and ar * 2.0 >= 70.0 and sr * 2.0 >= 66.0 \
 			and float(lay["joy_base_radius"]) * 2.0 >= 128.0 and mm_r >= 52.0 \
 			and (lay["bars"][0] as Rect2).size.y >= 24.0)
 		var toast_clear := true
@@ -1958,12 +2294,15 @@ func debug_layout_checks() -> Dictionary:
 			"look_clear": not (lay["look_control"] as Rect2).intersects(joy_rect)
 				and not (lay["look_control"] as Rect2).intersects(lay["btn_eat"])
 				and not (lay["look_control"] as Rect2).intersects(lay["btn_sprint"])
-				and not (lay["look_control"] as Rect2).intersects(lay["btn_bite"]),
+				and not (lay["look_control"] as Rect2).intersects(lay["btn_bite"])
+				and not (lay["look_control"] as Rect2).intersects(lay["btn_atk1"])
+				and not (lay["look_control"] as Rect2).intersects(lay["btn_atk2"]),
 			"cluster_gap_min": gap_min, "cluster_gap_ok": gap_min >= 12.0,
 			"min_sizes_ok": min_sizes_ok, "toast_clear": toast_clear,
-			"bite_diameter": br * 2.0, "btn_diameter": sr * 2.0,
+			"bite_diameter": br * 2.0, "btn_diameter": sr * 2.0, "atk_diameter": ar * 2.0,
 			"joy_diameter": float(lay["joy_base_radius"]) * 2.0,
 			"btn_bite": lay["btn_bite"], "btn_sprint": lay["btn_sprint"],
+			"btn_atk1": lay["btn_atk1"], "btn_atk2": lay["btn_atk2"],
 			"btn_eat": lay["btn_eat"], "mm_radius": mm_r,
 			"bar_size": (lay["bars"][0] as Rect2).size,
 			"camera": camera_params(vp),
@@ -2067,9 +2406,33 @@ func _collide(pos: Vector3, radius: float) -> Vector3:
 	return pos
 
 func _update_player(delta: float) -> void:
-	bite_cd = maxf(0.0, bite_cd - delta)
+	for i in 3:
+		attack_cds[i] = maxf(0.0, float(attack_cds[i]) - delta)
+	bite_cd = float(attack_cds[0])
 	attack_t = maxf(0.0, attack_t - delta)
+	attack_lock_t = maxf(0.0, attack_lock_t - delta)
+	attack_motion_t = maxf(0.0, attack_motion_t - delta)
 	eat_cd = maxf(0.0, eat_cd - delta)
+	# Player status effects (wild kit: raptor slash bleed, pounce pin,
+	# trike stomp stun/slow).
+	player_stun_t = maxf(0.0, player_stun_t - delta)
+	player_slow_t = maxf(0.0, player_slow_t - delta)
+	if player_slow_t <= 0.0:
+		player_slow_mult = 1.0
+	if player_bleed_t > 0.0:
+		player_bleed_t = maxf(0.0, player_bleed_t - delta)
+		hp = maxf(0.0, hp - player_bleed_dps * delta)
+	# Compy latch: ride the target while it lasts; steering hard or
+	# screeching breaks off (escape tool vs big dinos).
+	if latch_t > 0.0 and not latch_target.is_empty():
+		latch_t = maxf(0.0, latch_t - delta)
+		var lt: Vector3 = latch_target["pos"]
+		player_pos.x = lt.x
+		player_pos.z = lt.z
+		player_vel = latch_target["vel"]
+		if latch_t <= 0.0:
+			latch_target = {}
+			player_vel += Vector3(-sin(player_yaw), 0, -cos(player_yaw)) * -6.0 # spring off
 	if dead_t > 0.0:
 		dead_t -= delta
 		player_vel = Vector3.ZERO
@@ -2098,12 +2461,22 @@ func _update_player(delta: float) -> void:
 		input = keys.normalized() # diagonal == cardinal speed
 	if Input.is_key_pressed(KEY_E):
 		try_eat_drink()
-	if Input.is_key_pressed(KEY_SPACE) or Input.is_key_pressed(KEY_F):
-		try_bite()
+	# Attack keys edge-triggered (hold does not auto-rotate the kit):
+	# Space/F/1 bite, Q/2 unique1, R/3 unique2.
+	for pair in [[KEY_SPACE, 0], [KEY_F, 0], [KEY_1, 0], [KEY_Q, 1], [KEY_2, 1], [KEY_R, 2], [KEY_3, 2]]:
+		var k: int = pair[0]
+		var down := Input.is_key_pressed(k)
+		if down and not bool(_key_prev.get(k, false)):
+			try_attack(int(pair[1]))
+		_key_prev[k] = down
 	var stage_s: float = player_scale()
 	var pst := P()
 	var base_speed := float(pst["top_speed"]) * float(Species.STAGE_SPEED_MULT[stage_idx()])
 	var mag := shape_input_mag(clampf(input.length(), 0.0, 1.0))
+	if player_stun_t > 0.0 or latch_t > 0.0:
+		mag = 0.0 # pinned / latched: no steering until it ends
+	elif player_slow_t > 0.0:
+		mag *= player_slow_mult
 	var want_sprint: bool = ((overlay != null and bool(overlay.sprint_held)) or Input.is_key_pressed(KEY_SHIFT)) and mag > 0.05
 	if stamina <= 0.5:
 		sprint_lockout = true
@@ -2169,8 +2542,18 @@ func _update_player(delta: float) -> void:
 	player_pos.y = player_y_smooth
 	graze_amt = maxf(0.0, graze_amt - delta * 0.8)
 	_place(player_parts, player_pos, player_yaw, player_scale())
+	# Attack motion visuals: leap hop, stomp squash pulse, screech shake.
+	if attack_motion_t > 0.0:
+		var root := player_parts["root"] as Node3D
+		var mt := attack_motion_t / 0.42
+		if attack_motion_kind == "leap":
+			root.position.y += sin(clampf(1.0 - mt, 0.0, 1.0) * PI) * 1.1 * player_scale()
+		elif attack_motion_kind == "stomp":
+			root.scale.y *= 1.0 - sin(clampf(1.0 - mt, 0.0, 1.0) * PI) * 0.16
+		elif attack_motion_kind == "screech":
+			root.position.x += sin(time_alive * 55.0) * 0.05
 	if player_parts.get("anim") != null:
-		DinoModel.update_anim(player_parts, player_speed_now, delta, 0.0, "attack" if attack_t > 0.0 else "")
+		DinoModel.update_anim(player_parts, player_speed_now, delta, 0.0, attack_clip if attack_t > 0.0 else "")
 	else: # procedural compy player: code gait like wild compys
 		DinoFactory.animate(player_parts, player_phase,
 			clampf(player_speed_now / 9.0, 0.0, 1.0), graze_amt,
@@ -2241,6 +2624,13 @@ func _respawn() -> void:
 	hunger = hunger_cap() * 0.8
 	thirst = thirst_cap() * 0.8
 	stamina = stamina_pool()
+	attack_cds = [0.0, 0.0, 0.0]
+	attack_lock_t = 0.0
+	player_stun_t = 0.0
+	player_slow_t = 0.0
+	player_bleed_t = 0.0
+	latch_target = {}
+	latch_t = 0.0
 	player_pos = Vector3(24, 0, 30)
 	player_pos.y = height_at(player_pos.x, player_pos.z)
 	player_y_smooth = player_pos.y
@@ -2276,6 +2666,41 @@ func _prey_flees_player(species: String, dist_player: float) -> bool:
 		return dist_player < 12.0 and (player_species == "trike" or stage_idx() >= 2)
 	return false
 
+## Wild dinos use their kit too (v0.5.1), fairness-capped: unique
+## cooldowns run 1.8x the player's, stamina is spent, and the raptor
+## pounce is telegraphed by toast when it targets the player.
+func _wild_use_attack(d: Dictionary, slot: int) -> Dictionary:
+	var atk := Species.attack(d["species"], slot)
+	if slot == 1:
+		d["atk1_cd"] = float(atk["cooldown"]) * 1.8
+	elif slot == 2:
+		d["atk2_cd"] = float(atk["cooldown"]) * 1.8
+	d["stamina"] = maxf(0.0, float(d["stamina"]) - float(atk["stamina"]))
+	d["anim_override"] = String(atk["anim"])
+	d["anim_override_t"] = 0.85
+	_sound_hook(String(atk["sound"]), d["pos"])
+	return atk
+
+## Status effect on the player from a wild attack.
+func _apply_effect_player(atk: Dictionary) -> void:
+	match String(atk["effect"]):
+		"slow":
+			player_slow_t = maxf(player_slow_t, float(atk["effect_dur"]))
+			player_slow_mult = minf(player_slow_mult, float(atk["effect_power"]))
+		"stun", "knockdown":
+			# Pin is brief vs player (fairness); big player species
+			# (trike) shrug it to a slow, like wild big dinos.
+			if float(P()["mass"]) < 500.0:
+				player_stun_t = maxf(player_stun_t, minf(float(atk["effect_dur"]), 0.75))
+			else:
+				player_slow_t = maxf(player_slow_t, float(atk["effect_dur"]))
+				player_slow_mult = minf(player_slow_mult, 0.5)
+		"bleed":
+			player_bleed_t = maxf(player_bleed_t, float(atk["effect_dur"]))
+			player_bleed_dps = maxf(player_bleed_dps, float(atk["effect_power"]))
+			player_slow_t = maxf(player_slow_t, float(atk["effect_dur"]) * 0.6)
+			player_slow_mult = minf(player_slow_mult, 0.82)
+
 func _update_wild(delta: float) -> void:
 	var night := _is_night()
 	for d in wild:
@@ -2284,7 +2709,22 @@ func _update_wild(delta: float) -> void:
 		d["state_t"] = float(d["state_t"]) - delta
 		d["bite_cd"] = maxf(0.0, float(d["bite_cd"]) - delta)
 		d["atk_cd"] = maxf(0.0, float(d["atk_cd"]) - delta)
+		d["atk1_cd"] = maxf(0.0, float(d["atk1_cd"]) - delta)
+		d["atk2_cd"] = maxf(0.0, float(d["atk2_cd"]) - delta)
 		d["flee_t"] = maxf(0.0, float(d["flee_t"]) - delta)
+		d["stun_t"] = maxf(0.0, float(d["stun_t"]) - delta)
+		d["startle_t"] = maxf(0.0, float(d["startle_t"]) - delta)
+		d["slow_t"] = maxf(0.0, float(d["slow_t"]) - delta)
+		if float(d["slow_t"]) <= 0.0:
+			d["slow_mult"] = 1.0
+		# DoT effects: bleed + compy latch tick through armour lightly
+		# (already armour-adjusted on application via dps values).
+		if float(d["bleed_t"]) > 0.0:
+			d["bleed_t"] = maxf(0.0, float(d["bleed_t"]) - delta)
+			d["hp"] = float(d["hp"]) - float(d["bleed_dps"]) * delta
+		if float(d["latch_t"]) > 0.0:
+			d["latch_t"] = maxf(0.0, float(d["latch_t"]) - delta)
+			d["hp"] = float(d["hp"]) - float(d["latch_dps"]) * delta
 		# Metabolism: every species drains at its own rate (v0.3.2).
 		var wst: Dictionary = Species.get_species(d["species"])
 		d["hunger"] = maxf(0.0, float(d["hunger"]) - delta * float(wst["hunger_drain"]))
@@ -2316,29 +2756,62 @@ func _update_wild(delta: float) -> void:
 		var hst: Dictionary = Species.get_species(species)
 		# Detection: bold trike lets threats closer; alert compy bolts early.
 		var flee_r := float(hst["sight"]) * lerpf(0.65, 0.40, float(hst["boldness"]))
-		# Trike herd defence: gore any raptor that comes within horn range.
-		if species == "trike" and threat_d < 4.6 and float(d["atk_cd"]) <= 0.0:
+		# Trike herd defence (kit): STOMP shockwave when a raptor is
+		# close and the unique is ready, else GORE in horn range.
+		if species == "trike" and threat_d < 5.5 and float(d["atk2_cd"]) <= 0.0 \
+				and float(d["stamina"]) >= float(Species.attack("trike", 2)["stamina"]):
+			var stomp := _wild_use_attack(d, 2)
+			for o in wild:
+				if o["species"] == "raptor" and Vector2(o["pos"].x - pos.x, o["pos"].z - pos.z).length() < float(stomp["range"]):
+					o["hp"] = float(o["hp"]) - Species.damage_taken("raptor", float(stomp["damage"]))
+					o["vel"] = Vector3(o["pos"].x - pos.x, 0, o["pos"].z - pos.z).normalized() * float(stomp["knockback"])
+					_apply_effect_wild(o, stomp)
+					o["flee_t"] = 4.0
+					o["hunt_t"] = -8.0
+			if player_species == "raptor" and started and dead_t <= 0.0 and dist_player < float(stomp["range"]):
+				hp = maxf(0.0, hp - Species.damage_taken("raptor", float(stomp["damage"])))
+				player_vel += Vector3(player_pos.x - pos.x, 0, player_pos.z - pos.z).normalized() * float(stomp["knockback"])
+				_apply_effect_player(stomp)
+				_show_toast("The Triceratops stomped you!")
+			elif dist_player < 60.0:
+				_show_toast("The Triceratops stomped!")
+		elif species == "trike" and threat_d < 4.6 and float(d["atk_cd"]) <= 0.0:
 			for o in wild:
 				if o["species"] == "raptor" and Vector2(o["pos"].x - pos.x, o["pos"].z - pos.z).length() < 4.6:
 					d["atk_cd"] = float(hst["attack_cd"])
-					d["anim_override"] = "attack"
-					d["anim_override_t"] = 0.85
-					o["hp"] = float(o["hp"]) - Species.damage_taken("raptor", float(hst["damage"]))
+					var gore := _wild_use_attack(d, 1)
+					o["hp"] = float(o["hp"]) - Species.damage_taken("raptor", float(gore["damage"]))
 					var kaway := Vector3(o["pos"].x - pos.x, 0, o["pos"].z - pos.z).normalized()
-					o["vel"] = kaway * (float(hst["mass"]) / float(Species.get_species("raptor")["mass"])) * 0.16
+					o["vel"] = kaway * float(gore["knockback"])
+					_apply_effect_wild(o, gore)
 					o["flee_t"] = 4.0
 					o["hunt_t"] = -8.0
 					if dist_player < 60.0:
 						_show_toast("The Triceratops gored a raptor!")
 					break
+		# Compy kit defence: SCREECH startles a close raptor, POUNCE
+		# is a leap away when it gets really close.
+		if species == "compy" and threat_d < 14.0 and float(d["atk2_cd"]) <= 0.0 \
+				and float(d["stamina"]) >= float(Species.attack("compy", 2)["stamina"]):
+			var screech := _wild_use_attack(d, 2)
+			for o in wild:
+				if o["species"] == "raptor" and Vector2(o["pos"].x - pos.x, o["pos"].z - pos.z).length() < float(screech["range"]):
+					_apply_effect_wild(o, screech)
+					o["flee_t"] = maxf(float(o["flee_t"]), 1.4)
+					o["hunt_t"] = minf(float(o["hunt_t"]), -3.0)
+		elif species == "compy" and threat_d < 6.0 and float(d["atk1_cd"]) <= 0.0 \
+				and float(d["stamina"]) >= float(Species.attack("compy", 1)["stamina"]):
+			_wild_use_attack(d, 1)
+			var leap_away := Vector2(pos.x - threat.x, pos.z - threat.z).normalized()
+			d["vel"] = Vector3(leap_away.x, 0, leap_away.y) * 13.0
 		# Trike herd defence vs a raptor PLAYER in horn range.
 		if species == "trike" and player_species == "raptor" and started \
 				and dead_t <= 0.0 and dist_player < 4.6 and float(d["atk_cd"]) <= 0.0:
 			d["atk_cd"] = float(hst["attack_cd"])
-			d["anim_override"] = "attack"
-			d["anim_override_t"] = 0.85
-			hp = maxf(0.0, hp - Species.damage_taken("raptor", float(hst["damage"])))
-			player_vel += Vector3(player_pos.x - pos.x, 0, player_pos.z - pos.z).normalized() * 6.0
+			var gore_p := _wild_use_attack(d, 1)
+			hp = maxf(0.0, hp - Species.damage_taken("raptor", float(gore_p["damage"])))
+			player_vel += Vector3(player_pos.x - pos.x, 0, player_pos.z - pos.z).normalized() * float(gore_p["knockback"])
+			_apply_effect_player(gore_p)
 			_show_toast("The Triceratops gored you!")
 		if _prey_flees_player(species, dist_player) and dist_player < threat_d:
 			threat = player_pos
@@ -2415,7 +2888,7 @@ func _update_raptor(d: Dictionary, delta: float, night: bool, dist_player: float
 				if dd < prey_d:
 					prey_d = dd
 					prey_pos = o["pos"]
-	if float(d["flee_t"]) > 0.0 or float(d["hp"]) < float(rst["hp"]) * float(rst["flee_threshold"]):
+	if float(d["flee_t"]) > 0.0 or float(d["startle_t"]) > 0.0 or float(d["hp"]) < float(rst["hp"]) * float(rst["flee_threshold"]):
 		# Gored/kicked off or badly hurt: break away and recover.
 		d["state"] = "flee"
 		var threat_pos := player_pos
@@ -2449,10 +2922,35 @@ func _update_raptor(d: Dictionary, delta: float, night: bool, dist_player: float
 			speed = Species.sprint_top("raptor", float(d["scale"])) * (1.06 if night else 1.0)
 			if float(d["stamina"]) <= 1.0:
 				speed = float(rst["top_speed"]) * float(d["scale"])
-			if prey_d < 2.6 and float(d["bite_cd"]) <= 0.0:
+			# Kit: POUNCE from mid-range (telegraphed, long wild
+			# cooldown), SLASH up close sometimes, else BITE.
+			if prey_d > 5.0 and prey_d < 10.5 and float(d["atk1_cd"]) <= 0.0 \
+					and float(d["stamina"]) >= float(Species.attack("raptor", 1)["stamina"]) + 18.0:
+				var pounce := _wild_use_attack(d, 1)
+				var leap_dir := Vector2(prey_pos.x - pos.x, prey_pos.z - pos.z).normalized()
+				d["vel"] = Vector3(leap_dir.x, 0, leap_dir.y) * float(pounce["dash"])
+				if prey_is_player:
+					_show_toast("A raptor pounces!")
+					# Lands if the player doesn't change line: damage
+					# scaled by how close the leap starts (fairness).
+					var land := clampf(1.15 - prey_d / 10.5 * 0.5, 0.55, 1.0)
+					hp = maxf(0.0, hp - Species.damage_taken(player_species, float(pounce["damage"]) * land))
+					_apply_effect_player(pounce)
+				else:
+					_kill_prey(prey_pos)
+					d["hunger"] = float(rst["hunger_cap"])
+					d["hunt_t"] = -8.0
+			elif prey_d < 2.8 and float(d["atk2_cd"]) <= 0.0 and prey_is_player \
+					and float(d["stamina"]) >= float(Species.attack("raptor", 2)["stamina"]):
+				var slash := _wild_use_attack(d, 2)
+				hp = maxf(0.0, hp - Species.damage_taken(player_species, float(slash["damage"])))
+				_apply_effect_player(slash)
+				_show_toast("A raptor slashed you — you're bleeding!")
+			elif prey_d < 2.6 and float(d["bite_cd"]) <= 0.0:
 				d["bite_cd"] = float(rst["attack_cd"])
 				d["anim_override"] = "attack"
 				d["anim_override_t"] = 0.85
+				_sound_hook("raptor_bite", pos)
 				if prey_is_player:
 					hp = maxf(0.0, hp - Species.damage_taken(player_species, float(rst["damage"])))
 					var kb := Vector3(player_pos.x - pos.x, 0, player_pos.z - pos.z).normalized()
@@ -2509,6 +3007,10 @@ func _move_dino(d: Dictionary, desired: Vector3, speed: float, graze_target: flo
 		if diffp.length() > 0.01 and diffp.length() < 2.6 and d["species"] != "raptor":
 			sep += Vector3(diffp.normalized().x, 0, diffp.normalized().y) * 0.8
 	var want_vel := desired * speed + sep * 2.2
+	if float(d["slow_t"]) > 0.0:
+		want_vel *= float(d["slow_mult"])
+	if float(d["stun_t"]) > 0.0:
+		want_vel = Vector3.ZERO # stunned/knocked down: no steering
 	var ground_h := height_at(pos.x, pos.z)
 	if ground_h < WATER_Y - 0.7:
 		want_vel *= float(st["swim_mult"])

@@ -18,6 +18,12 @@ extends Control
 ## asserts rect geometry at 915x412 / 844x390 / 412x915 / 1280x720 without
 ## needing pixels (debug_layout_checks in main3d.gd).
 ##
+## v0.5.1 attack kits (Cat: default bite + 2 species-unique attacks,
+## dedicated buttons): 5-button right cluster — BITE biggest in the
+## corner, the two unique attacks arced above/left (labels/icons from
+## species.gd, change with the pick), SPRINT + EAT placed clear with
+## mis-tap gaps; per-attack cooldown sweeps + stamina-grey state.
+##
 ## v0.5.0 selection screen (Cat: all 4 species playable): title cards
 ## are the picker — tap a card (big target, role "species"), selected
 ## card highlighted, PLAY starts as that species; last pick persisted
@@ -34,7 +40,7 @@ extends Control
 var game: Node = null
 const Species := preload("res://scripts/species.gd")
 const MOUSE_ID := -100
-const VERSION := "v0.5.0"
+const VERSION := "v0.5.1"
 var touches: Dictionary = {} # pointer id -> {role:String, pos:Vector2, origin:Vector2}
 var joy_active := false
 var joy_id := -1
@@ -44,6 +50,7 @@ var orbit_id := -1
 var sprint_held := false
 var eat_held := false
 var bite_held := false
+var attack_held := [false, false, false] # v0.5.1 per-attack held state
 var eat_repeat_t := 0.0 # hold-to-repeat timer for EAT/DRINK
 var rotate_hint_dismissed := false
 var L: Dictionary = {} # current layout metrics from compute_layout()
@@ -52,12 +59,16 @@ var _layout_started := false # LOOK pill moves title->HUD on start
 var btn_eat := Rect2()
 var btn_sprint := Rect2()
 var btn_bite := Rect2()
+var btn_atk1 := Rect2() # v0.5.1 unique attack 1
+var btn_atk2 := Rect2() # v0.5.1 unique attack 2
 var btn_play := Rect2()
 var hit_eat := Rect2() # hit areas are larger than the visuals
 var look_minus := Rect2() # v0.3.5 LOOK sensitivity -/+ (title + HUD)
 var look_plus := Rect2()
 var hit_sprint := Rect2()
 var hit_bite := Rect2()
+var hit_atk1 := Rect2()
+var hit_atk2 := Rect2()
 
 func _ready() -> void:
 	set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -90,12 +101,34 @@ static func compute_layout(vp: Vector2) -> Dictionary:
 	# BITE in the corner, SPRINT arced above-left, EAT arced left; centre
 	# distances leave >= ~16px of clear gap between circle edges so a
 	# mis-tap lands on nothing (or the nearest button), never a neighbour.
-	var bite_r := 52.0 * ui # ~104px diameter on Cat's phone
-	var btn_r := 42.0 * ui # ~84px diameter SPRINT / EAT
+	# v0.5.1 5-button cluster: BITE biggest in the corner; unique
+	# attacks arced above/upper-left; SPRINT + EAT clear of them with
+	# >=12px edge gaps (asserted in debug_layout_checks). Landscape
+	# spreads left (width to spare); portrait stacks up the right edge
+	# (joystick owns bottom-left, so nothing may drift into it).
+	var bite_r := 50.0 * ui # ~100px diameter on Cat's phone
+	var atk_r := 38.0 * ui # ~76px unique-attack buttons
+	var btn_r := 36.0 * ui # ~72px SPRINT / EAT
 	var bite_c := Vector2(vp.x - margin - bite_r, vp.y - margin - bite_r)
-	var sprint_c := bite_c + Vector2(-64.0, -114.0) * ui
-	var eat_c := bite_c + Vector2(-130.0, -40.0) * ui
+	var atk1_c: Vector2
+	var atk2_c: Vector2
+	var sprint_c: Vector2
+	var eat_c: Vector2
+	if landscape:
+		atk1_c = bite_c + Vector2(-8.0, -112.0) * ui
+		atk2_c = bite_c + Vector2(-112.0, -104.0) * ui
+		sprint_c = bite_c + Vector2(-116.0, 0.0) * ui
+		eat_c = bite_c + Vector2(-190.0, -52.0) * ui
+	else:
+		# Portrait: two-column stack up the right edge (height to
+		# spare; keeps clear of joystick bottom-left + version pill).
+		atk1_c = bite_c + Vector2(-96.0, -88.0) * ui
+		atk2_c = bite_c + Vector2(0.0, -104.0) * ui
+		sprint_c = bite_c + Vector2(-96.0, -192.0) * ui
+		eat_c = bite_c + Vector2(0.0, -200.0) * ui
 	var bite := Rect2(bite_c - Vector2(bite_r, bite_r), Vector2(bite_r, bite_r) * 2.0)
+	var atk1 := Rect2(atk1_c - Vector2(atk_r, atk_r), Vector2(atk_r, atk_r) * 2.0)
+	var atk2 := Rect2(atk2_c - Vector2(atk_r, atk_r), Vector2(atk_r, atk_r) * 2.0)
 	var sprint := Rect2(sprint_c - Vector2(btn_r, btn_r), Vector2(btn_r, btn_r) * 2.0)
 	var eat := Rect2(eat_c - Vector2(btn_r, btn_r), Vector2(btn_r, btn_r) * 2.0)
 	var hit_pad := 10.0 * ui # hit circles are larger than the visuals
@@ -156,10 +189,13 @@ static func compute_layout(vp: Vector2) -> Dictionary:
 		"clock_font": 19 if landscape else 20, "trait_font": 15 if landscape else 15,
 		"mm_center": mm_c, "mm_radius": mm_r,
 		"btn_eat": eat, "btn_sprint": sprint, "btn_bite": bite, "btn_play": play,
+		"btn_atk1": atk1, "btn_atk2": atk2,
 		"btn_eat_center": eat_c, "btn_sprint_center": sprint_c, "btn_bite_center": bite_c,
-		"btn_radius": btn_r, "bite_radius": bite_r, "hit_pad": hit_pad,
+		"btn_atk1_center": atk1_c, "btn_atk2_center": atk2_c,
+		"btn_radius": btn_r, "bite_radius": bite_r, "atk_radius": atk_r, "hit_pad": hit_pad,
 		"hit_eat": eat.grow(hit_pad), "hit_sprint": sprint.grow(hit_pad),
-		"hit_bite": bite.grow(hit_pad),
+		"hit_bite": bite.grow(hit_pad), "hit_atk1": atk1.grow(hit_pad),
+		"hit_atk2": atk2.grow(hit_pad),
 		"joy_hint_center": joy_hint, "joy_hint_radius": joy_base_r,
 		"joy_base_radius": joy_base_r, "joy_knob_radius": 34.0 * ui,
 		"joy_travel": 58.0 * ui,
@@ -181,10 +217,14 @@ func _layout(vp: Vector2) -> void:
 	btn_eat = L["btn_eat"]
 	btn_sprint = L["btn_sprint"]
 	btn_bite = L["btn_bite"]
+	btn_atk1 = L["btn_atk1"]
+	btn_atk2 = L["btn_atk2"]
 	btn_play = L["btn_play"]
 	hit_eat = L["hit_eat"]
 	hit_sprint = L["hit_sprint"]
 	hit_bite = L["hit_bite"]
+	hit_atk1 = L["hit_atk1"]
+	hit_atk2 = L["hit_atk2"]
 	var lc: Rect2 = L["look_title"] if not game.started else L["look_control"]
 	look_minus = Rect2(lc.position, Vector2(52, lc.size.y))
 	look_plus = Rect2(lc.position + Vector2(lc.size.x - 52, 0), Vector2(52, lc.size.y))
@@ -217,6 +257,7 @@ func _sync() -> void:
 	sprint_held = false
 	eat_held = false
 	bite_held = false
+	attack_held = [false, false, false]
 	for id in touches:
 		var t: Dictionary = touches[id]
 		match String(t["role"]):
@@ -233,6 +274,11 @@ func _sync() -> void:
 				eat_held = true
 			"bite":
 				bite_held = true
+				attack_held[0] = true
+			"atk1":
+				attack_held[1] = true
+			"atk2":
+				attack_held[2] = true
 
 ## v0.3.6 circular hit test for the action cluster: a press counts for a
 ## button only inside its hit circle (visual radius + pad); if circles
@@ -244,6 +290,8 @@ func _button_at(pos: Vector2) -> String:
 	var best_score := 1.0
 	var pad: float = L["hit_pad"]
 	var defs := [["bite", L["btn_bite_center"], float(L["bite_radius"])],
+		["atk1", L["btn_atk1_center"], float(L["atk_radius"])],
+		["atk2", L["btn_atk2_center"], float(L["atk_radius"])],
 		["sprint", L["btn_sprint_center"], float(L["btn_radius"])],
 		["eat", L["btn_eat_center"], float(L["btn_radius"])]]
 	for d in defs:
@@ -283,7 +331,13 @@ func _press(id: int, pos: Vector2) -> void:
 			game.start_game()
 	elif _button_at(pos) == "bite":
 		role = "bite"
-		game.try_bite() # instant on touch-down, cooldown-gated in main
+		game.try_attack(0) # instant on touch-down, cooldown-gated in main
+	elif _button_at(pos) == "atk1":
+		role = "atk1"
+		game.try_attack(1)
+	elif _button_at(pos) == "atk2":
+		role = "atk2"
+		game.try_attack(2)
 	elif _button_at(pos) == "eat":
 		role = "eat"
 		eat_repeat_t = 0.0
@@ -437,6 +491,10 @@ func _draw() -> void:
 					HORIZONTAL_ALIGNMENT_LEFT, tw, 12, Color(0.95, 0.85, 0.55))
 				draw_multiline_string(font, Vector2(tx, card.position.y + 60), String(st["role"]),
 					HORIZONTAL_ALIGNMENT_LEFT, tw, 12, 2, Color(0.88, 0.92, 0.84))
+				var kit: Array = st["attacks"]
+				draw_string(font, Vector2(tx, card.position.y + 78),
+					"⚔ %s · %s · %s" % [kit[0]["label"], kit[1]["label"], kit[2]["label"]],
+					HORIZONTAL_ALIGNMENT_LEFT, tw, 12, Color(1.0, 0.82, 0.55))
 				draw_multiline_string(font, Vector2(tx, card.position.y + 94), "+ " + String(st["strengths"]),
 					HORIZONTAL_ALIGNMENT_LEFT, tw, 12, 3, Color(0.82, 0.90, 0.80))
 				draw_multiline_string(font, Vector2(tx, card.position.y + card.size.y - 34.0),
@@ -449,7 +507,7 @@ func _draw() -> void:
 				_center_text(card.get_center().x, card.position.y + 20,
 					"%s — %s" % [st["name"], st["difficulty"]], 17, col, card.size.x - 16.0)
 				_center_text(card.get_center().x, card.position.y + 38,
-					"%s · %s · + %s" % [st["diet"], st["attack_name"], st["strengths"]],
+					"%s · ⚔ %s/%s/%s" % [st["diet"], st["attacks"][0]["label"], st["attacks"][1]["label"], st["attacks"][2]["label"]],
 					13, Color(0.82, 0.90, 0.80), card.size.x - 16.0)
 				_center_text(card.get_center().x, card.position.y + 55,
 					"★ SELECTED" if selected else "− %s" % st["weaknesses"], 13,
@@ -517,32 +575,45 @@ func _draw() -> void:
 			draw_circle(mm_c + Vector2(d["pos"].x, d["pos"].z) * mm_scale, 3.0, Color(0.95, 0.85, 0.45))
 	draw_circle(mm_c + Vector2(game.player_pos.x, game.player_pos.z) * mm_scale, 5.5, Color(1, 0.95, 0.6))
 
-	# Action cluster (v0.3.6): big round semi-transparent buttons under the
-	# right thumb — BITE corner, SPRINT above-left, EAT left. Pressed state
-	# is drawn the same frame the finger lands.
+	# Action cluster (v0.3.6, 5 buttons v0.5.1): big round
+	# semi-transparent buttons under the right thumb — BITE corner,
+	# unique attacks arced above/left, SPRINT + EAT clear of them.
+	# Pressed state same frame; cooldown pie sweep + stamina-grey per
+	# attack; labels/icons from the species kit (change with the pick).
 	var ui: float = L["ui"]
 	_draw_action_button(L["btn_eat_center"], float(L["btn_radius"]),
 		Color(0.13, 0.38, 0.17, 0.72), Color(0.30, 0.72, 0.32, 0.95),
-		eat_held, game.eat_label(), int(20.0 * ui))
+		eat_held, game.eat_label(), int(18.0 * ui))
 	_draw_action_button(L["btn_sprint_center"], float(L["btn_radius"]),
 		Color(0.50, 0.34, 0.10, 0.72), Color(0.92, 0.66, 0.16, 0.96),
-		sprint_held, "SPRINT", int(19.0 * ui))
-	# BITE: largest, in the corner; dark pie sweep = cooldown remaining.
-	var bite_c: Vector2 = L["btn_bite_center"]
-	var bite_r: float = L["bite_radius"]
-	_draw_action_button(bite_c, bite_r,
-		Color(0.55, 0.16, 0.12, 0.78), Color(0.88, 0.28, 0.18, 0.97),
-		bite_held, "", int(28.0 * ui))
-	var bite_frac: float = game.bite_cd_frac()
-	if bite_frac > 0.0:
-		var pts := PackedVector2Array([bite_c])
-		var steps := 24
-		for i in steps + 1:
-			var a := -PI * 0.5 + TAU * bite_frac * float(i) / float(steps)
-			pts.append(bite_c + Vector2(cos(a), sin(a)) * bite_r)
-		draw_colored_polygon(pts, Color(0, 0, 0, 0.45))
-	_center_text(bite_c.x, bite_c.y + 10.0 * ui,
-		String(game.P()["attack_name"]).to_upper(), int(26.0 * ui), Color.WHITE, bite_r * 2.0 - 12.0)
+		sprint_held, "SPRINT", int(17.0 * ui))
+	var hud_kit: Array = game.P()["attacks"]
+	var atk_centers: Array = [L["btn_bite_center"], L["btn_atk1_center"], L["btn_atk2_center"]]
+	var atk_radii: Array = [float(L["bite_radius"]), float(L["atk_radius"]), float(L["atk_radius"])]
+	var atk_cols: Array = [Color(0.55, 0.16, 0.12, 0.78), Color(0.62, 0.30, 0.08, 0.78),
+		Color(0.42, 0.18, 0.52, 0.78)]
+	var atk_held_cols: Array = [Color(0.88, 0.28, 0.18, 0.97), Color(0.95, 0.52, 0.14, 0.97),
+		Color(0.68, 0.34, 0.88, 0.97)]
+	for slot in 3:
+		var c: Vector2 = atk_centers[slot]
+		var r: float = atk_radii[slot]
+		var afford: bool = game.attack_affordable(slot)
+		var col: Color = atk_cols[slot] if afford else Color(0.25, 0.25, 0.25, 0.62)
+		_draw_action_button(c, r, col, atk_held_cols[slot],
+			bool(attack_held[slot]), "", int(20.0 * ui))
+		var frac: float = game.attack_cd_frac(slot)
+		if frac > 0.0:
+			var pts := PackedVector2Array([c])
+			var steps := 24
+			for i in steps + 1:
+				var a := -PI * 0.5 + TAU * frac * float(i) / float(steps)
+				pts.append(c + Vector2(cos(a), sin(a)) * r)
+			draw_colored_polygon(pts, Color(0, 0, 0, 0.45))
+		var label_col := Color.WHITE if afford else Color(0.75, 0.75, 0.75, 0.85)
+		_center_text(c.x, c.y - 2.0 * ui, String(hud_kit[slot]["icon"]),
+			int(20.0 * ui), label_col, r * 2.0 - 8.0)
+		_center_text(c.x, c.y + 20.0 * ui, String(hud_kit[slot]["label"]),
+			int((21.0 if slot == 0 else 15.0) * ui), label_col, r * 2.0 - 6.0)
 
 	# Joystick: ~140px base, big knob (v0.3.6).
 	var joy_base_r: float = L["joy_base_radius"]

@@ -1,5 +1,16 @@
 extends RefCounted
 ## SPECIES — single source of truth for every creature stat (v0.3.2).
+## v0.5.1 attack kits (Cat: default bite + 2 species-unique attacks,
+## dedicated buttons): each row's "attacks" array is [bite, unique1,
+## unique2]. Fields: id/label/icon, kind (single/aoe/startle), damage
+## (adult, stage-scaled for player), range m, arc_dot (facing dot
+## minimum; -1 = any direction), cooldown s, stamina cost, knockback
+## m/s added away from attacker, effect (none/slow/stun/bleed/latch/
+## startle/knockdown), effect_dur s, effect_power (slow fraction kept,
+## or DoT dps), dash m/s impulse toward facing/target, anim clip,
+## sound hook name (no audio yet — hooks only), desc for cards/README.
+## Unique attacks are situational (space, AoE, escape, DoT), not a
+## strictly-better rotation: stamina + cooldowns gate spam.
 ## Cat: "Give each species unique stats making them completely different,
 ## strengths, weaknesses, speed, hunger and thirst drain."
 ##
@@ -23,9 +34,14 @@ const ORDER := ["para", "trike", "compy", "raptor"]
 
 const TABLE := {
 	"para": {
+		"attacks": [
+			{"id": "bite", "label": "BITE", "icon": "🦷", "kind": "single", "damage": 6.0, "range": 4.0, "arc_dot": -0.15, "cooldown": 0.65, "stamina": 5.0, "knockback": 2.0, "effect": "none", "effect_dur": 0.0, "effect_power": 0.0, "dash": 0.0, "anim": "attack", "sound": "para_bite", "desc": "Quick snap"},
+			{"id": "kick", "label": "KICK", "icon": "🦵", "kind": "single", "damage": 9.0, "range": 4.6, "arc_dot": -1.0, "cooldown": 2.4, "stamina": 14.0, "knockback": 11.0, "effect": "slow", "effect_dur": 1.2, "effect_power": 0.55, "dash": 0.0, "anim": "attack", "sound": "para_kick", "desc": "Rear-leg space-maker, any direction"},
+			{"id": "charge", "label": "CHARGE", "icon": "💨", "kind": "single", "damage": 12.0, "range": 7.5, "arc_dot": 0.25, "cooldown": 5.0, "stamina": 24.0, "knockback": 7.0, "effect": "knockdown", "effect_dur": 0.9, "effect_power": 0.0, "dash": 15.0, "anim": "jump", "sound": "para_charge", "desc": "Dash headbutt, breaks a raptor's grip"},
+		],
 		"name": "Parasaurolophus",
 		"role": "Balanced runner",
-		"diet": "Herbivore", "difficulty": "Balanced", "attack_name": "Kick",
+		"diet": "Herbivore", "difficulty": "Balanced", "attack_name": "Bite",
 		"trait": "Para: keen senses · deep stamina · thirsty",
 		"player_scale": 1.0, "meat_nutrition": 0.0,
 		"strengths": "Keen senses, deep stamina, strong swimmer, grows fast",
@@ -49,9 +65,14 @@ const TABLE := {
 		"night_activity": 0.70,
 	},
 	"trike": {
+		"attacks": [
+			{"id": "bite", "label": "BITE", "icon": "🦷", "kind": "single", "damage": 14.0, "range": 4.2, "arc_dot": -0.15, "cooldown": 1.1, "stamina": 8.0, "knockback": 3.0, "effect": "none", "effect_dur": 0.0, "effect_power": 0.0, "dash": 0.0, "anim": "attack", "sound": "trike_bite", "desc": "Beak snap"},
+			{"id": "gore", "label": "GORE", "icon": "🦏", "kind": "single", "damage": 26.0, "range": 4.8, "arc_dot": 0.10, "cooldown": 3.2, "stamina": 22.0, "knockback": 8.0, "effect": "bleed", "effect_dur": 4.0, "effect_power": 2.0, "dash": 5.0, "anim": "attack", "sound": "trike_gore", "desc": "Horn thrust, bleeding wound + slow"},
+			{"id": "stomp", "label": "STOMP", "icon": "🌋", "kind": "aoe", "damage": 12.0, "range": 6.2, "arc_dot": -1.0, "cooldown": 6.0, "stamina": 30.0, "knockback": 9.0, "effect": "stun", "effect_dur": 1.2, "effect_power": 0.0, "dash": 0.0, "anim": "jump", "sound": "trike_stomp", "desc": "Shockwave: knockback + stun small dinos"},
+		],
 		"name": "Triceratops",
 		"role": "Armoured herd tank",
-		"diet": "Herbivore", "difficulty": "Easy defence", "attack_name": "Gore",
+		"diet": "Herbivore", "difficulty": "Easy defence", "attack_name": "Bite",
 		"trait": "Trike: armour · herd defence · huge appetite",
 		"player_scale": 1.05, "meat_nutrition": 0.0,
 		"strengths": "Huge HP, thick armour, horn gore, defends the herd",
@@ -71,9 +92,14 @@ const TABLE := {
 		"night_activity": 0.35,
 	},
 	"compy": {
+		"attacks": [
+			{"id": "bite", "label": "BITE", "icon": "🦷", "kind": "single", "damage": 1.0, "range": 3.2, "arc_dot": -0.15, "cooldown": 0.45, "stamina": 3.0, "knockback": 0.5, "effect": "none", "effect_dur": 0.0, "effect_power": 0.0, "dash": 0.0, "anim": "attack", "sound": "compy_bite", "desc": "Harmless nip"},
+			{"id": "pounce", "label": "POUNCE", "icon": "🐾", "kind": "single", "damage": 4.0, "range": 8.0, "arc_dot": 0.10, "cooldown": 4.0, "stamina": 16.0, "knockback": 0.0, "effect": "latch", "effect_dur": 2.5, "effect_power": 1.4, "dash": 16.0, "anim": "jump", "sound": "compy_pounce", "desc": "Leap on and latch, biting over time"},
+			{"id": "screech", "label": "SCREECH", "icon": "📣", "kind": "startle", "damage": 0.0, "range": 16.0, "arc_dot": -1.0, "cooldown": 9.0, "stamina": 20.0, "knockback": 0.0, "effect": "startle", "effect_dur": 1.8, "effect_power": 0.0, "dash": 0.0, "anim": "attack", "sound": "compy_screech", "desc": "Startle predators, scatter the flock"},
+		],
 		"name": "Compsognathus",
 		"role": "Tiny zigzag snack",
-		"diet": "Herbivore", "difficulty": "Hard · fragile", "attack_name": "Nip",
+		"diet": "Herbivore", "difficulty": "Hard · fragile", "attack_name": "Bite",
 		"trait": "Compy: zigzag · flock · eat constantly",
 		"player_scale": 0.72, "meat_nutrition": 0.0,
 		"strengths": "Fastest launch and turn in the valley, hard to catch, alert at night",
@@ -93,6 +119,11 @@ const TABLE := {
 		"night_activity": 1.15,
 	},
 	"raptor": {
+		"attacks": [
+			{"id": "bite", "label": "BITE", "icon": "🦷", "kind": "single", "damage": 11.0, "range": 4.0, "arc_dot": -0.15, "cooldown": 0.90, "stamina": 7.0, "knockback": 1.5, "effect": "none", "effect_dur": 0.0, "effect_power": 0.0, "dash": 0.0, "anim": "attack", "sound": "raptor_bite", "desc": "Savage snap"},
+			{"id": "pounce", "label": "POUNCE", "icon": "🐾", "kind": "single", "damage": 18.0, "range": 10.5, "arc_dot": 0.20, "cooldown": 6.0, "stamina": 26.0, "knockback": 2.0, "effect": "knockdown", "effect_dur": 1.0, "effect_power": 0.0, "dash": 18.0, "anim": "jump", "sound": "raptor_pounce", "desc": "Leap pin — big damage if it lands"},
+			{"id": "slash", "label": "SLASH", "icon": "🗡️", "kind": "single", "damage": 8.0, "range": 4.4, "arc_dot": -0.35, "cooldown": 3.0, "stamina": 15.0, "knockback": 3.0, "effect": "bleed", "effect_dur": 4.0, "effect_power": 2.5, "dash": 0.0, "anim": "attack", "sound": "raptor_slash", "desc": "Sickle-claw arc, bleeding wound"},
+		],
 		"name": "Utahraptor",
 		"role": "Burst-speed night hunter",
 		"diet": "Carnivore", "difficulty": "Predator", "attack_name": "Bite",
@@ -130,3 +161,10 @@ static func sprint_top(id: String, scale_mult: float = 1.0) -> float:
 ## Damage actually taken after armour.
 static func damage_taken(target_id: String, raw: float) -> float:
 	return raw * (1.0 - float(TABLE[target_id]["armour"]))
+
+## Attack kit for a species: [bite, unique1, unique2] (v0.5.1).
+static func attacks(id: String) -> Array:
+	return TABLE[id]["attacks"]
+
+static func attack(id: String, slot: int) -> Dictionary:
+	return TABLE[id]["attacks"][clampi(slot, 0, 2)]

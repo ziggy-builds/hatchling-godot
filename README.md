@@ -11,9 +11,39 @@ watch the tree line — wild raptors hunt at dusk, trike herds defend their own,
 compys zigzag away, and your own kind (herd/flock/pack) stays close.
 4-minute day/night cycle with dawn gold, dusk orange, and moonlit nights.
 
-Version: v0.5.0
+Version: v0.5.1
 
 ## Changelog
+- v0.5.1 (2026-12-19, Cat: "Each dinosaur needs the default bite and
+  then 2 attacks unique to their species with dedicated buttons"):
+  3-attack kits data-driven in species.gd ("attacks" per row):
+  Para BITE/KICK (any-direction rear-leg space-maker + slow)/CHARGE
+  (dash headbutt, knockdown, breaks a pin); Trike BITE/GORE (horn
+  thrust, bleed+limp)/STOMP (AoE shockwave, knockback + stun small
+  dinos); Compy BITE/POUNCE (leap-latch, DoT while riding the
+  target)/SCREECH (startles raptors into hesitating/fleeing, flock
+  scatters); Raptor BITE/POUNCE (leap pin, knockdown)/SLASH
+  (sickle-claw arc, bleed). Every attack: damage/range/arc/cooldown/
+  stamina/knockback/effect/dash/clip/sound-hook from the table;
+  global 0.5s attack lockout + stamina costs stop burst rotations.
+  5-button right-thumb cluster: BITE biggest in the corner, unique
+  attacks arced above/left with per-species icon+label, SPRINT+EAT
+  clear with >=16px edge gaps (landscape spread, portrait two-column
+  stack); per-attack cooldown pie sweeps, stamina-grey state.
+  Keyboard Space/F/1 bite, Q/2 unique1, R/3 unique2. Wild AI uses
+  its kit fairness-capped (unique cooldowns 1.8x, stamina spent):
+  raptor pounces from mid-range (telegraphed) and slashes up close,
+  trike stomps/gores in herd defence, compy screeches/leaps away.
+  Effects tick on player+wild (bleed/latch DoT, stun, slow, startle).
+  Verified via debug_attack_checks: every species x 3 attacks fired
+  through try_attack vs a placed target (cooldown/stamina/damage/
+  effect/motion/sound-hook asserted), spam+lockout+stamina gates
+  refused, balance sims (adult raptor rotation kills compy ~1.15s
+  if everything lands point-blank, costing 48/90 stamina; trike kit
+  vs raptor 54.8 total; compy screech+pounce escape gap ~22.9m;
+  para kick knockback capped 16 m/s) + layout geometry both
+  orientations + multi-touch sim with unique buttons concurrent,
+  full MCP suite 28/28 zero errors/warnings.
 - v0.5.0 (2026-12-19, Cat: "Add a dinosaur selection screen making
   all 4 species playable"): title species cards are now the picker —
   tap a card (landscape 4-across, portrait stacked big rows), selected
@@ -298,16 +328,30 @@ Player speed/HP scale by growth stage (speed ×0.68/0.84/1.0/1.12,
 HP ×0.70/0.85/1.0/1.15): a hatchling sprints 8.0 m/s, an adult 11.8 —
 growth is how you outrun raptors.
 
+## Attack kits (v0.5.1, species.gd "attacks")
+| Species | BITE (default) | Unique 1 | Unique 2 |
+|---|---|---|---|
+| Parasaurolophus | 6 dmg, 0.65s cd, 5 stam | KICK 9 dmg any-direction, 11 m/s knockback + slow, 2.4s/14 | CHARGE dash 12 dmg, knockdown, 5s/24 |
+| Triceratops | 14 dmg, 1.1s cd, 8 stam | GORE 26 dmg + bleed/limp, 3.2s/22 | STOMP AoE 12 dmg, knockback + stun small, 6s/30 |
+| Compsognathus | 1 dmg, 0.45s cd, 3 stam | POUNCE leap-latch 4 + 1.4/s DoT, 4s/16 | SCREECH startle predators 1.8s, 9s/20 |
+| Utahraptor | 11 dmg, 0.9s cd, 7 stam | POUNCE leap pin 18 dmg, knockdown, 6s/26 | SLASH 8 dmg + 2.5/s bleed, 3s/15 |
+
+Damage is adult base (player stage-scaled 0.75-1.15x, armour applies).
+Global 0.5s lockout between any two attacks; uniques are situational
+(space / AoE / escape / DoT), not a strictly-better rotation. Wild
+dinos use their kits with 1.8x unique cooldowns.
+
 ## Controls (multi-touch: everything at once)
 - Left thumb: floating joystick (move, camera-relative)
 - Right thumb drag: orbit camera (drag right = look right); LOOK -/+
   pill (title + HUD) tunes sensitivity 0.4x-2.0x, saved between sessions
-- Big round action cluster under the right thumb: BITE (corner, attack,
-  0.65s cooldown), SPRINT (hold, arced above-left), EAT / DRINK (tap or
-  hold to repeat, arced left) — all usable while steering and orbiting;
-  releasing one finger never cancels the others
-- Desktop: WASD/arrows + Shift sprint + E eat/drink + Space/F bite +
-  mouse drag orbit, simultaneously
+- Big round 5-button cluster under the right thumb: BITE (biggest,
+  corner), the two species-unique attacks arced above/left (icon +
+  label, cooldown sweep, grey when stamina is short), SPRINT (hold),
+  EAT / DRINK / MEAT (tap or hold to repeat) — all usable while
+  steering and orbiting; releasing one finger never cancels others
+- Desktop: WASD/arrows + Shift sprint + E eat/drink + Space/F/1 bite +
+  Q/2 unique1 + R/3 unique2 + mouse drag orbit, simultaneously
 - Landscape recommended (wider view, thumb-reach action cluster);
   portrait fully supported with a dismissible rotate hint
 
