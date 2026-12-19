@@ -11,9 +11,27 @@ watch the tree line — wild raptors hunt at dusk, trike herds defend their own,
 compys zigzag away, and your own kind (herd/flock/pack) stays close.
 4-minute day/night cycle with dawn gold, dusk orange, and moonlit nights.
 
-Version: v0.6.0
+Version: v0.6.1
 
 ## Changelog
+- v0.6.1 (2026-12-19, Cat: "Increase raptors speed a Triceratops
+  shouldn't be able to out ran them. Have the Triceratops go into
+  defense or hostile mode when predators are close not run away" +
+  "Use github for tools"): raptor cruise 7.0 -> 7.8 m/s (beats a
+  trike's 7.3 sprint without sprinting), sprint 10.5 -> 12.1
+  (fastest in the valley), accel 18 -> 19, stamina drain 17 -> 23
+  so the burst is ~3.9s — faster but finite; adult para (11.8
+  sprint, deep stamina) still escapes on endurance. Trike herd
+  defence: predator within 30m (wild raptor or raptor player) ->
+  herd stands, faces it, head lowered, pawing, defensive front
+  (adults outer, young sheltered); adults advance inside 16m,
+  gore/stomp in range, chase on a 24m leash then return; flee
+  ONLY if HP < 25% or overwhelmed (>=4 predators within 35m and
+  outnumbered). Herd mates join a trike player's defence; toast
+  "The herd turns to face the raptors!". GitHub steering/boids/
+  behaviour-tree tools evaluated (see CREDITS.md); patterns
+  implemented originally. debug_defence_checks asserts speeds,
+  chase sims, mode thresholds and live AI scenarios.
 - v0.6.0 (2026-12-19, Cat: "Use github to optimize combat and
   animations"): GitHub candidates evaluated — LimboAI (MIT but compiled
   GDExtension, web risk), Beehave (MIT GDScript behaviour trees, heavier
@@ -379,9 +397,9 @@ Version: v0.6.0
 | Stat | Parasaurolophus (you) | Triceratops | Compsognathus | Utahraptor |
 |---|---|---|---|---|
 | Role | Balanced runner | Armoured herd tank | Tiny zigzag snack | Burst night hunter |
-| Top speed / sprint | 7.6 / ×1.55 (11.8) | 5.4 / ×1.35 (7.3) | 6.2 / ×1.45 (9.0) | 7.0 / ×1.50 (10.5) |
-| Accel / turn (low→high) | 15 / 6.0→2.7 | 8 / 2.6→1.4 | 22 / 9.0→5.0 | 18 / 7.0→3.2 |
-| Stamina pool / drain | 120 / 14 | 160 / 20 | 70 / 10 | 90 / 17 (~5s burst) |
+| Top speed / sprint | 7.6 / ×1.55 (11.8) | 5.4 / ×1.35 (7.3) | 6.2 / ×1.45 (9.0) | 7.8 / ×1.55 (12.1) |
+| Accel / turn (low→high) | 15 / 6.0→2.7 | 8 / 2.6→1.4 | 22 / 9.0→5.0 | 19 / 7.0→3.2 |
+| Stamina pool / drain | 120 / 14 | 160 / 20 | 70 / 10 | 90 / 23 (~3.9s burst) |
 | Wade / swim | 0.85 / 0.55 | 0.65 / 0.30 | 0.75 / 0.40 | 0.70 / 0.35 |
 | HP / damage / armour | 100 / 6 kick / 5% | 260 / 22 gore / 55% | 35 / 1 / 0% | 90 / 11 bite / 10% |
 | Mass | 2500 kg | 6000 kg | 3 kg | 70 kg |
@@ -392,7 +410,9 @@ Version: v0.6.0
 
 Player speed/HP scale by growth stage (speed ×0.68/0.84/1.0/1.12,
 HP ×0.70/0.85/1.0/1.15): a hatchling sprints 8.0 m/s, an adult 11.8 —
-growth is how you outrun raptors.
+growth + endurance is how you outlast a raptor's 12.1 m/s burst.
+Triceratops never outrun raptors (7.3 sprint vs 7.8 cruise): the
+herd stands and fights instead (defence/hostile mode, v0.6.1).
 
 ## Attack kits (v0.5.1, species.gd "attacks")
 | Species | BITE (default) | Unique 1 | Unique 2 |

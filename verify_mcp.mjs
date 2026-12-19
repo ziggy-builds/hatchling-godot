@@ -50,6 +50,7 @@ await call('game_eval', { code: 'var s = get_tree().current_scene\nvar r = s.deb
 await call('game_eval', { code: 'var s = get_tree().current_scene\nreturn s.debug_playable_checks()' });
 await call('game_eval', { code: 'var s = get_tree().current_scene\nreturn s.debug_attack_checks()' });
 await call('game_eval', { code: 'var s = get_tree().current_scene\nreturn s.debug_combat_checks()' });
+await call('game_eval', { code: 'var s = get_tree().current_scene\nreturn s.debug_defence_checks()' });
 await call('game_eval', { code: 'var s = get_tree().current_scene\nreturn s.debug_layout_checks()' });
 await call('game_eval', { code: 'var s = get_tree().current_scene\nreturn s.debug_multitouch_checks()' });
 await call('game_eval', { code: 'var s = get_tree().current_scene\nvar r = s.debug_camera_checks()\nvar adult = {}\nfor sp in r["per_species_stage"]:\n\tadult[sp] = r["per_species_stage"][sp]["Adult"]\nr["per_species_stage"] = adult\nreturn r' });

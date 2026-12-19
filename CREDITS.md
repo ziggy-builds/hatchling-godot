@@ -64,6 +64,22 @@ a camera problem already hand-tuned here. The shipped blend-weight /
 hysteresis / hitstop / buffering design follows the standard
 BlendSpace + game-feel patterns those projects use; code is original.
 
+## Herd-defence / steering approach (v0.6.1)
+
+No third-party AI code or assets are shipped. Candidates were
+evaluated on GitHub (repository search: godot steering behaviors /
+godot flocking boids / godot behaviour tree AI / predator prey
+simulation godot): steering demos (konbel/steering-behaviors-godot-4,
+MIT; ASamBlur/steering-behaviors-demo, MIT) and boids demos
+(viniciusgerevini/godot-boids, MIT) are small 2D scene-node demos;
+Beehave (bitbrain, MIT, pure GDScript) and godot-behaviour-tree
+(andrew-wilkes, MIT) are scene-node behaviour trees that don't fit
+data-driven dino dictionaries; LimboAI (limbonaut, MIT) is a
+compiled GDExtension — web-export risk on phone. The shipped
+defensive-front formation slots, arrive steering, face-threat
+turning and leashed advance follow the standard steering-behaviour
+patterns those projects use; code is original.
+
 ## Everything else
 
 World, terrain, vegetation, code and audio-free systems are original

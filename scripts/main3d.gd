@@ -1,5 +1,15 @@
 extends Node3D
-## HATCHLING — Godot 3D (v0.6.0). Jurassic-valley rebuild of the 2D M1 slice.
+## HATCHLING — Godot 3D (v0.6.1). Jurassic-valley rebuild of the 2D M1 slice.
+## v0.6.1 (Cat: "Increase raptors speed a Triceratops shouldn't be
+## able to out ran them. Have the Triceratops go into defense or
+## hostile mode when predators are close not run away" + "Use
+## github for tools"): raptor cruise/sprint up (species.gd), burst
+## stamina drain up so speed is finite; trike herd defence —
+## face the predator, defensive front (adults outer), advance/
+## gore/stomp, short leashed chase, flee ONLY if HP < 25% or
+## overwhelmed (>=4 predators within 35m and outnumbered).
+## GitHub steering/boids/behaviour-tree tools evaluated (see
+## CREDITS.md); formation/arrive steering implemented originally.
 ## v0.5.2 (Cat, second ask: "Increase the button sizes"): decisively
 ## bigger touch cluster — BITE ~124px, unique attacks ~96px,
 ## SPRINT/EAT ~88px, joystick base ~160px on Cat's phone; cluster
@@ -37,6 +47,7 @@ var day := 1
 var day_t := 0.32 # 0=midnight .. 0.5=noon
 var toast := ""
 var toast_t := 0.0
+var herd_toast_cd := 0.0 # v0.6.1 trike defence cue rate-limit
 var prompt := ""
 
 # Player state (v0.5.0: species chosen on the selection screen;
@@ -1099,6 +1110,9 @@ func _add_wild(species: String, pos: Vector3, scl: float) -> void:
 		"latch_t": 0.0, "latch_dps": 0.0, "startle_t": 0.0,
 		"graze": 0.0, "prey": null, "vel": Vector3.ZERO,
 		"anim_override": "", "anim_override_t": 0.0,
+		# v0.6.1 trike defence: anchor leash, facing override, paw timer
+		"defend_anchor": Vector3.INF, "face_yaw": -999.0,
+		"paw_t": rng.randf_range(1.0, 3.0),
 	}
 	wild.append(d)
 	_place(parts, pos, d["yaw"], scl)
@@ -1623,7 +1637,7 @@ func debug_state() -> Dictionary:
 		"started": started, "player_pos": player_pos, "hp": hp, "hunger": hunger,
 		"thirst": thirst, "growth": growth, "stage": stage_name(),
 		"wild_total": wild.size(), "counts": counts, "ferns": ferns.size(),
-		"day": day, "day_t": day_t, "version": "0.6.0",
+		"day": day, "day_t": day_t, "version": "0.6.1",
 		"player_species": player_species, "selected_species": selected_species,
 		"diet": P()["diet"], "meats": meats.size(),
 		"hp_max": hp_max(), "hunger_cap": hunger_cap(), "thirst_cap": thirst_cap(),
@@ -1685,6 +1699,134 @@ func debug_combat_checks() -> Dictionary:
 		and bool(r["hitstop_set"]) and bool(r["shake_set"]) \
 		and bool(r["flash_set"]) and bool(r["dmg_dir_set"]) \
 		and bool(r["buffer_queued"]) and bool(r["buffer_fired"])
+	return r
+
+## Verification v0.6.1: raptor speed + trike herd defence.
+## Pure mode thresholds + live AI: trike stands/faces/advances vs a
+## wild raptor and vs a raptor player, herd mate joins a trike
+## player, wounded/overwhelmed trikes flee. Restores Para after.
+func debug_defence_checks() -> Dictionary:
+	var r := {}
+	var sane := true
+	# Speed table assertions (Cat: trike must not outrun raptor).
+	r["raptor_cruise"] = float(Species.get_species("raptor")["top_speed"])
+	r["raptor_sprint"] = Species.sprint_top("raptor")
+	r["trike_sprint"] = Species.sprint_top("trike")
+	r["para_adult_sprint"] = Species.sprint_top("para")
+	r["cruise_beats_trike_sprint"] = float(r["raptor_cruise"]) > float(r["trike_sprint"])
+	r["chase_trike_30m"] = _chase_sim("raptor", "trike", 1.0, 30.0)
+	r["chase_hatchling_18m"] = _chase_sim("raptor", "para", float(Species.STAGE_SPEED_MULT[0]), 18.0)
+	r["chase_adult_25m"] = _chase_sim("raptor", "para", 1.0, 25.0)
+	r["chase_compy_14m"] = _chase_sim("raptor", "compy", 1.0, 14.0, 0.94)
+	sane = sane and bool(r["cruise_beats_trike_sprint"]) \
+		and bool(r["chase_trike_30m"]["caught"]) \
+		and bool(r["chase_hatchling_18m"]["caught"]) \
+		and not bool(r["chase_adult_25m"]["caught"]) \
+		and bool(r["chase_compy_14m"]["caught"])
+	# Pure mode thresholds on a probe trike.
+	var probe := {"hp": 260.0, "scale": 1.0}
+	r["mode_far"] = _trike_defence_mode(probe, 40.0, 1, 3)
+	r["mode_defend_25m"] = _trike_defence_mode(probe, 25.0, 1, 3)
+	r["mode_hostile_12m"] = _trike_defence_mode(probe, 12.0, 1, 3)
+	r["mode_young_defends"] = _trike_defence_mode({"hp": 260.0, "scale": 0.7}, 12.0, 1, 3)
+	r["mode_wounded_flees"] = _trike_defence_mode({"hp": 50.0, "scale": 1.0}, 12.0, 1, 3)
+	r["mode_overwhelmed_flees"] = _trike_defence_mode(probe, 12.0, 4, 2)
+	r["mode_pack_vs_herd_stands"] = _trike_defence_mode(probe, 12.0, 4, 6)
+	sane = sane and r["mode_far"] == "none" and r["mode_defend_25m"] == "defend" \
+		and r["mode_hostile_12m"] == "hostile" and r["mode_young_defends"] == "defend" \
+		and r["mode_wounded_flees"] == "flee" and r["mode_overwhelmed_flees"] == "flee" \
+		and r["mode_pack_vs_herd_stands"] == "hostile"
+	# Live AI scenario helper: park everything far away, then place
+	# the actors. Player species set per scenario.
+	var park := func() -> void:
+		var i := 0
+		for d in wild:
+			d["pos"] = Vector3(-150.0 + float(i % 8) * 6.0, 0, 150.0 - float(i) / 8.0 * 6.0)
+			d["pos"].y = height_at(d["pos"].x, d["pos"].z)
+			d["vel"] = Vector3.ZERO
+			d["state"] = "graze"
+			d["flee_t"] = 0.0
+			d["defend_anchor"] = Vector3.INF
+			d["face_yaw"] = -999.0
+			d["hp"] = float(Species.get_species(d["species"])["hp"])
+			i += 1
+	var first_of := func(sp: String) -> Dictionary:
+		for d in wild:
+			if d["species"] == sp:
+				return d
+		return {}
+	var facing_dot := func(d: Dictionary, at: Vector3) -> float:
+		var f := Vector2(-sin(float(d["yaw"])), -cos(float(d["yaw"])))
+		var to := Vector2(at.x - d["pos"].x, at.z - d["pos"].z).normalized()
+		return f.dot(to)
+	# A) Wild trike vs wild raptor 12m: hostile, faces it, no flee.
+	debug_start_as("para")
+	park.call()
+	player_pos = Vector3(0, height_at(0, 45), 45) # within toast range, outside raptor aggro
+	var trike_a: Dictionary = first_of.call("trike")
+	var raptor_a: Dictionary = first_of.call("raptor")
+	trike_a["pos"] = Vector3(0, height_at(0, 0), 0)
+	trike_a["scale"] = 1.05
+	trike_a["yaw"] = 0.0 # facing -Z; raptor placed at +X: must turn
+	raptor_a["pos"] = Vector3(12, height_at(12, 0), 0)
+	raptor_a["hunger"] = float(Species.get_species("raptor")["hunger_cap"])
+	herd_toast_cd = 0.0
+	toast = ""
+	var dist0 := Vector2(raptor_a["pos"].x - trike_a["pos"].x,
+		raptor_a["pos"].z - trike_a["pos"].z).length()
+	_update_wild(1.0 / 30.0)
+	r["herd_toast"] = toast # capture before stomp/gore toasts overwrite
+	for step in 44:
+		_update_wild(1.0 / 30.0)
+	r["wild_trike_state"] = trike_a["state"]
+	r["wild_trike_facing_dot"] = facing_dot.call(trike_a, raptor_a["pos"])
+	r["wild_trike_closed_in"] = Vector2(raptor_a["pos"].x - trike_a["pos"].x,
+		raptor_a["pos"].z - trike_a["pos"].z).length() < dist0
+	sane = sane and String(trike_a["state"]) in ["defend", "hostile"] \
+		and float(r["wild_trike_facing_dot"]) > 0.6 \
+		and bool(r["wild_trike_closed_in"]) \
+		and String(r["herd_toast"]).contains("herd turns to face")
+	# B) Wounded trike (20% HP) flees the same raptor.
+	park.call()
+	trike_a = first_of.call("trike")
+	raptor_a = first_of.call("raptor")
+	trike_a["pos"] = Vector3(0, height_at(0, 0), 0)
+	trike_a["hp"] = float(Species.get_species("trike")["hp"]) * 0.20
+	raptor_a["pos"] = Vector3(12, height_at(12, 0), 0)
+	_update_wild(1.0 / 30.0)
+	r["wounded_trike_state"] = trike_a["state"]
+	sane = sane and String(trike_a["state"]) == "flee"
+	# C) Raptor player: trike stands hostile and faces the player.
+	debug_start_as("raptor")
+	park.call()
+	player_pos = Vector3(12, height_at(12, 0), 0)
+	trike_a = first_of.call("trike")
+	trike_a["pos"] = Vector3(0, height_at(0, 0), 0)
+	trike_a["scale"] = 1.05
+	trike_a["yaw"] = 0.0
+	for step in 30:
+		_update_wild(1.0 / 30.0)
+	r["vs_raptor_player_state"] = trike_a["state"]
+	r["vs_raptor_player_facing"] = facing_dot.call(trike_a, player_pos)
+	sane = sane and String(trike_a["state"]) in ["defend", "hostile"] \
+		and float(r["vs_raptor_player_facing"]) > 0.6
+	# D) Trike player: herd mate joins defence vs raptor near player.
+	debug_start_as("trike")
+	park.call()
+	player_pos = Vector3(0, height_at(0, 0), 0)
+	var mate: Dictionary = first_of.call("trike")
+	mate["pos"] = Vector3(-14, height_at(-14, 6), 6)
+	mate["scale"] = 1.05
+	raptor_a = first_of.call("raptor")
+	raptor_a["pos"] = Vector3(14, height_at(14, 0), 0)
+	raptor_a["hunger"] = float(Species.get_species("raptor")["hunger_cap"])
+	for step in 30:
+		_update_wild(1.0 / 30.0)
+	r["herd_mate_state"] = mate["state"]
+	sane = sane and String(mate["state"]) in ["defend", "hostile"]
+	r["sane"] = sane
+	debug_start_as("para")
+	_rebalance_wild()
 	return r
 
 ## Verification: control directions + tree grounding, as numbers.
@@ -2027,9 +2169,12 @@ func debug_species_checks() -> Dictionary:
 			"trike": Species.sprint_top("trike"), "compy": Species.sprint_top("compy"),
 			"raptor": Species.sprint_top("raptor"), "raptor_night": Species.sprint_top("raptor") * 1.06},
 		"distinct": {
-			# Raptor out-sprints young para + everyone else; a grown para
-			# (adult sprint 11.8) outruns it — growth is the escape.
-			"raptor_fastest_vs_young": Species.sprint_top("raptor") > Species.sprint_top("para", float(Species.STAGE_SPEED_MULT[0]))
+			# v0.6.1 (Cat): raptor is fastest outright — cruise 7.8
+			# alone beats a trike's 7.3 sprint; sprint 12.1 beats
+			# adult para 11.8, but burst stamina is ~3.9s so a
+			# grown para escapes on endurance (chase sims below).
+			"raptor_fastest_vs_young": Species.sprint_top("raptor") > Species.sprint_top("para")
+				and float(t["raptor"]["top_speed"]) > Species.sprint_top("trike")
 				and Species.sprint_top("raptor") > Species.sprint_top("compy")
 				and Species.sprint_top("compy") > Species.sprint_top("trike"),
 			"trike_tankiest": float(t["trike"]["hp"]) > float(t["para"]["hp"])
@@ -2046,6 +2191,9 @@ func debug_species_checks() -> Dictionary:
 		"chase_raptor_vs_hatchling_18m": _chase_sim("raptor", "para", float(Species.STAGE_SPEED_MULT[0]), 18.0),
 		"chase_raptor_vs_adult_25m": _chase_sim("raptor", "para", 1.0, 25.0),
 		"chase_raptor_vs_adult_25m_night": _chase_sim("raptor", "para", 1.0, 25.0, 1.0, true),
+		"chase_raptor_vs_trike_18m": _chase_sim("raptor", "trike", 1.0, 18.0),
+		"chase_raptor_vs_trike_30m": _chase_sim("raptor", "trike", 1.0, 30.0),
+		"raptor_burst_s": float(t["raptor"]["stamina_pool"]) / float(t["raptor"]["stamina_drain"]),
 		"compy_catch_rate": "%d/%d" % [compy_catches, compy_trials],
 		"trike_gore_vs_raptor": {"dmg_per_gore": gore_dmg,
 			"gores_to_drive_off": ceilf(float(t["raptor"]["hp"]) * (1.0 - float(t["raptor"]["flee_threshold"])) / gore_dmg),
@@ -2122,7 +2270,8 @@ func debug_playable_checks() -> Dictionary:
 	rel["raptor_hunts_compy"] = _raptor_would_hunt_player(0.5)
 	debug_start_as("raptor")
 	rel["raptor_never_hunts_raptor"] = not _raptor_would_hunt_player(0.95)
-	rel["prey_flees_raptor"] = _prey_flees_player("compy", 20.0) and _prey_flees_player("trike", 20.0)
+	rel["prey_flees_raptor"] = _prey_flees_player("compy", 20.0)
+	rel["trike_defends_vs_raptor"] = not _prey_flees_player("trike", 20.0)
 	out["relations"] = rel
 	for k in rel:
 		sane = sane and bool(rel[k])
@@ -2574,6 +2723,7 @@ func _process(delta: float) -> void:
 	dmg_dir_t = maxf(0.0, dmg_dir_t - delta)
 	_update_puffs(delta)
 	time_alive += delta
+	herd_toast_cd = maxf(0.0, herd_toast_cd - delta)
 	if toast_t > 0.0:
 		toast_t -= delta
 		if toast_t <= 0.0:
@@ -2896,7 +3046,9 @@ func _prey_flees_player(species: String, dist_player: float) -> bool:
 	if not started or dead_t > 0.0:
 		return false
 	if player_species == "raptor":
-		return species in ["compy", "trike"] and dist_player < 34.0
+		# v0.6.1: trikes stand and defend vs a raptor player; only
+		# compys flee (trike flee is wounded/overwhelmed only).
+		return species == "compy" and dist_player < 34.0
 	if species == "compy" and player_species in ["para", "trike"]:
 		return dist_player < 12.0 and (player_species == "trike" or stage_idx() >= 2)
 	return false
@@ -2935,6 +3087,57 @@ func _apply_effect_player(atk: Dictionary) -> void:
 			player_bleed_dps = maxf(player_bleed_dps, float(atk["effect_power"]))
 			player_slow_t = maxf(player_slow_t, float(atk["effect_dur"]) * 0.6)
 			player_slow_mult = minf(player_slow_mult, 0.82)
+
+## --- v0.6.1 Triceratops herd defence (Cat: "go into defense or
+## hostile mode when predators are close not run away") ---
+## Steering/formation patterns (arrive, formation slots, face-threat)
+## implemented originally after GitHub evaluation — see CREDITS.md.
+const TRIKE_DEFEND_R := 30.0 # predator this close: herd stands
+const TRIKE_HOSTILE_R := 16.0 # adults advance inside this range
+const TRIKE_CLEAR_R := 38.0 # predator beyond this: stand down
+const TRIKE_LEASH_R := 24.0 # max chase distance from defend anchor
+const TRIKE_FLEE_HP_FRAC := 0.25 # badly wounded: flee
+const TRIKE_OVERWHELM_N := 4 # predators within 35m + outnumbered: flee
+
+## Pure decision: none / defend / hostile / flee for one trike.
+func _trike_defence_mode(d: Dictionary, pred_d: float, pred_count: int,
+		defender_count: int) -> String:
+	if pred_d > TRIKE_DEFEND_R:
+		return "none"
+	var hp_frac := float(d["hp"]) / float(Species.get_species("trike")["hp"])
+	if hp_frac < TRIKE_FLEE_HP_FRAC:
+		return "flee" # badly wounded
+	if pred_count >= TRIKE_OVERWHELM_N and defender_count < pred_count:
+		return "flee" # overwhelmed and outnumbered
+	if pred_d < TRIKE_HOSTILE_R and float(d["scale"]) >= 0.88:
+		return "hostile" # adult: advance on the predator
+	return "defend"
+
+## Defensive-front slot: adults outer (toward predator), young inner,
+## spread laterally across the front. Rank by size so big trikes
+## take the outside of the arc.
+func _trike_formation_slot(d: Dictionary, centre: Vector3,
+		threat_pos: Vector3) -> Vector3:
+	var herd: Array = []
+	for o in wild:
+		if o["species"] == "trike" and Vector2(o["pos"].x - centre.x,
+				o["pos"].z - centre.z).length() < 55.0:
+			herd.append(o)
+	herd.sort_custom(func(a, b): return float(a["scale"]) > float(b["scale"]))
+	var idx := herd.find(d)
+	if idx < 0:
+		idx = 0
+	var n := maxi(herd.size(), 1)
+	var to_threat := Vector2(threat_pos.x - centre.x, threat_pos.z - centre.z)
+	to_threat = to_threat.normalized() if to_threat.length() > 0.01 else Vector2(0, -1)
+	var perp := Vector2(-to_threat.y, to_threat.x)
+	var lateral := (float(idx) - float(n - 1) * 0.5) * 4.6
+	var adult := float(d["scale"]) >= 0.95
+	var depth := 3.0 if adult else -3.5 # adults outer, young sheltered
+	var slot := centre + Vector3(to_threat.x, 0, to_threat.y) * depth \
+		+ Vector3(perp.x, 0, perp.y) * lateral
+	slot.y = height_at(slot.x, slot.z)
+	return slot
 
 func _update_wild(delta: float) -> void:
 	var night := _is_night()
@@ -2995,9 +3198,59 @@ func _update_wild(delta: float) -> void:
 		var hst: Dictionary = Species.get_species(species)
 		# Detection: bold trike lets threats closer; alert compy bolts early.
 		var flee_r := float(hst["sight"]) * lerpf(0.65, 0.40, float(hst["boldness"]))
+		# v0.6.1 predator accounting for trike defence: nearest predator
+		# is a wild raptor OR a raptor player; count pack + defenders.
+		var pred_pos: Vector3 = threat
+		var pred_d := threat_d
+		var pred_count := 0
+		var defender_count := 0
+		if species == "trike":
+			for o in wild:
+				var od := Vector2(o["pos"].x - pos.x, o["pos"].z - pos.z).length()
+				if o["species"] == "raptor" and od < 35.0:
+					pred_count += 1
+				if o["species"] == "trike" and od < 50.0:
+					defender_count += 1
+			if player_species == "raptor" and started and dead_t <= 0.0:
+				if dist_player < 35.0:
+					pred_count += 1
+				if dist_player < pred_d:
+					pred_d = dist_player
+					pred_pos = player_pos
+			# Trike player: herd mates join defence around the player
+			# when a raptor threatens the player, even if it is still
+			# beyond this trike's own trigger radius.
+			if player_species == "trike" and started and dead_t <= 0.0 \
+					and dist_player < 55.0 and threat_d < 1e8:
+				var threat_to_player := Vector2(threat.x - player_pos.x,
+					threat.z - player_pos.z).length()
+				if threat_to_player < TRIKE_DEFEND_R and threat_to_player < pred_d:
+					pred_d = threat_to_player
+					pred_pos = threat
+		var defence_mode := "none"
+		if species == "trike":
+			defence_mode = _trike_defence_mode(d, pred_d, pred_count, defender_count)
+			# Hysteresis: once standing, hold until predator clears 38m
+			# (wounded/overwhelmed flee still wins via the mode above).
+			if defence_mode == "none" and pred_d < TRIKE_CLEAR_R \
+					and String(d["state"]) in ["defend", "hostile"]:
+				defence_mode = "hostile" if pred_d < TRIKE_HOSTILE_R \
+					and float(d["scale"]) >= 0.88 else "defend"
+			if defence_mode in ["defend", "hostile"] \
+					and String(d["state"]) not in ["defend", "hostile"]:
+				if d["defend_anchor"] == Vector3.INF:
+					d["defend_anchor"] = pos
+				if herd_toast_cd <= 0.0 and dist_player < 60.0 and started:
+					herd_toast_cd = 20.0
+					_show_toast("The herd turns to face you!" \
+						if player_species == "raptor" \
+						else "The herd turns to face the raptors!")
+			elif pred_d > TRIKE_CLEAR_R:
+				d["defend_anchor"] = Vector3.INF
+				d["face_yaw"] = -999.0
 		# Trike herd defence (kit): STOMP shockwave when a raptor is
 		# close and the unique is ready, else GORE in horn range.
-		if species == "trike" and threat_d < 5.5 and float(d["atk2_cd"]) <= 0.0 \
+		if species == "trike" and pred_d < 5.5 and float(d["atk2_cd"]) <= 0.0 \
 				and float(d["stamina"]) >= float(Species.attack("trike", 2)["stamina"]):
 			var stomp := _wild_use_attack(d, 2)
 			for o in wild:
@@ -3055,7 +3308,54 @@ func _update_wild(delta: float) -> void:
 		if _prey_flees_player(species, dist_player) and dist_player < threat_d:
 			threat = player_pos
 			threat_d = dist_player
-		if threat_d < flee_r:
+		if species == "trike" and defence_mode in ["defend", "hostile"]:
+			# STAND: face the predator, head lowered, front formation.
+			d["state"] = defence_mode
+			graze_target = 0.6 # head-down threat display
+			var to_pred := Vector2(pred_pos.x - pos.x, pred_pos.z - pos.z)
+			var pred_dir := to_pred.normalized() if to_pred.length() > 0.01 else Vector2(0, -1)
+			d["face_yaw"] = atan2(-pred_dir.x, -pred_dir.y)
+			# Paw the ground now and then while the predator is close.
+			d["paw_t"] = float(d["paw_t"]) - delta
+			if float(d["paw_t"]) <= 0.0 and pred_d < 18.0:
+				d["paw_t"] = rng.randf_range(2.5, 4.5)
+				if float(d["anim_override_t"]) <= 0.0:
+					d["anim_override"] = "attack"
+					d["anim_override_t"] = 0.5
+			var anchor: Vector3 = d["defend_anchor"]
+			if anchor == Vector3.INF:
+				anchor = pos
+				d["defend_anchor"] = pos
+			var leash_d := Vector2(pos.x - anchor.x, pos.z - anchor.z).length()
+			if defence_mode == "hostile" and pred_d > 4.0 \
+					and (leash_d < TRIKE_LEASH_R or pred_d < 6.0):
+				# Advance / short chase: drive the predator off, then
+				# the leash pulls the trike back to the herd.
+				desired = Vector3(pred_dir.x, 0, pred_dir.y)
+				speed = Species.sprint_top("trike", float(d["scale"])) * 0.85
+			elif leash_d > TRIKE_LEASH_R and pred_d >= 6.0:
+				var to_anchor := Vector2(anchor.x - pos.x, anchor.z - pos.z)
+				desired = Vector3(to_anchor.normalized().x, 0, to_anchor.normalized().y)
+				speed = float(hst["top_speed"]) * float(d["scale"])
+			else:
+				# Arrive at the defensive-front slot (adults outer).
+				var centre := player_pos if player_species == "trike" and started else anchor
+				var slot := _trike_formation_slot(d, centre, pred_pos)
+				var to_slot := Vector2(slot.x - pos.x, slot.z - pos.z)
+				if to_slot.length() > 1.2:
+					desired = Vector3(to_slot.normalized().x, 0, to_slot.normalized().y)
+					speed = float(hst["top_speed"]) * float(d["scale"]) \
+						* clampf(to_slot.length() / 8.0, 0.35, 1.0) # arrive
+				else:
+					speed = 0.0 # hold the line, facing the predator
+		elif species == "trike" and defence_mode == "flee":
+			# Only badly wounded (<25% HP) or overwhelmed trikes run.
+			d["state"] = "flee"
+			d["face_yaw"] = -999.0
+			var away_t := Vector2(pos.x - pred_pos.x, pos.z - pred_pos.z).normalized()
+			desired = Vector3(away_t.x, 0, away_t.y)
+			speed = Species.sprint_top(species, float(d["scale"])) if float(d["stamina"]) > 1.0 else float(hst["top_speed"]) * float(d["scale"])
+		elif threat_d < flee_r and species != "trike":
 			d["state"] = "flee"
 			var away := Vector2(pos.x - threat.x, pos.z - threat.z).normalized()
 			if species == "compy":
@@ -3288,7 +3588,13 @@ func _move_dino(d: Dictionary, desired: Vector3, speed: float, graze_target: flo
 	else:
 		d["stamina"] = minf(float(st["stamina_pool"]), float(d["stamina"]) + delta *
 			(float(st["stamina_regen_idle"]) if spd < 1.0 else float(st["stamina_regen_move"])))
-	if spd > 0.4:
+	if float(d.get("face_yaw", -999.0)) > -900.0:
+		# v0.6.1 trike defence: face the predator even while shuffling
+		# sideways into formation or standing still.
+		var fyaw := wrapf(float(d["face_yaw"]) - float(d["yaw"]), -PI, PI)
+		d["yaw"] = float(d["yaw"]) + clampf(fyaw,
+			-float(st["turn_low"]) * delta, float(st["turn_low"]) * delta)
+	elif spd > 0.4:
 		var target_yaw := atan2(-vel.x, -vel.z)
 		var turn_rate := lerpf(float(st["turn_low"]), float(st["turn_high"]),
 			clampf(spd / maxf(Species.sprint_top(d["species"], float(d["scale"])), 0.1), 0.0, 1.0))

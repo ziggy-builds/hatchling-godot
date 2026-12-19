@@ -19,6 +19,15 @@ extends RefCounted
 ## table for the player and every wild dino; overlay3d.gd reads it for the
 ## title-screen species cards. To rebalance a species, edit one row.
 ##
+## v0.6.1 (Cat: "Increase raptors speed a Triceratops shouldn't be
+## able to out ran them"): raptor cruise 7.0 -> 7.8 m/s (already
+## faster than a trike's 7.3 sprint, before sprinting), sprint
+## x1.50 -> x1.55 (10.5 -> 12.1, fastest in the valley), accel
+## 18 -> 19; stamina drain 17 -> 23 so the burst is ~3.9s, not
+## ~5.3s — faster but finite. Adult para (11.8 sprint, deep
+## stamina) still escapes on endurance; hatchling/compy/trike
+## get run down. Trike flee_threshold 0.18 -> 0.25: herd defence
+## holds unless badly wounded (see main3d trike defence).
 ## v0.5.3 (Cat: "Slow the hunger and thirst drain"): all drains
 ## scaled ~0.55x, species ratios preserved (para thirsty, compy
 ## frequent-small, raptor hungry, trike huge appetite). Wild dinos
@@ -98,7 +107,7 @@ const TABLE := {
 		"hunger_drain": 0.63, "thirst_drain": 0.47,
 		"growth_rate": 0.6, "fern_nutrition": 18.0,
 		"sight": 45.0, "smell": 25.0, "hearing": 35.0,
-		"aggression": 0.35, "flee_threshold": 0.18, "boldness": 0.80,
+		"aggression": 0.35, "flee_threshold": 0.25, "boldness": 0.80,
 		"night_activity": 0.35,
 	},
 	"compy": {
@@ -141,11 +150,11 @@ const TABLE := {
 		"trait": "Raptor: smell prey · burst hunt · always hungry",
 		"player_scale": 0.92, "meat_nutrition": 42.0,
 		"body_length": 3.4, "head_height": 1.7, "tail_frac": 0.50,
-		"strengths": "Fastest sprint, savage bite, tracks prey by smell, bolder at night",
+		"strengths": "Fastest cruise and sprint in the valley, savage bite, tracks prey by smell, bolder at night",
 		"weaknesses": "Low endurance — outlast the burst; fragile; always hungry; hates deep water",
-		"top_speed": 7.0, "sprint_mult": 1.50, "accel": 18.0, "decel": 20.0,
+		"top_speed": 7.8, "sprint_mult": 1.55, "accel": 19.0, "decel": 20.0,
 		"turn_low": 7.0, "turn_high": 3.2, "wander_speed": 3.2,
-		"stamina_pool": 90.0, "stamina_drain": 17.0,
+		"stamina_pool": 90.0, "stamina_drain": 23.0,
 		"stamina_regen_idle": 10.0, "stamina_regen_move": 4.0,
 		"wade_mult": 0.70, "swim_mult": 0.35,
 		"hp": 90.0, "damage": 11.0, "armour": 0.10, "mass": 70.0,
