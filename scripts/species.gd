@@ -50,6 +50,23 @@ const STAGE_HP_MULT := [0.70, 0.85, 1.0, 1.15]
 const STAGE_DAMAGE_MULT := [0.75, 0.90, 1.0, 1.15]
 ## Selection-screen order (v0.5.0: all four playable).
 const ORDER := ["para", "trike", "compy", "raptor"]
+## v0.7.2 bleed kits (Cat: blood system, raptors bleed out prey):
+## per species per attack slot [chance, dps, duration s]. Raptor bonus:
+## +0.15 chance and 1.35x dps on every attack (applied in main3d,
+## armour cuts chance). Dedicated bleed attacks (gore/slash) always
+## open a wound; the chance is their severity roll for stacking.
+const BLEED := {
+	"para": [[0.08, 0.8, 5.0], [0.05, 0.7, 5.0], [0.18, 1.2, 6.0]],
+	"trike": [[0.12, 1.2, 6.0], [0.75, 2.6, 8.0], [0.10, 1.0, 5.0]],
+	"compy": [[0.03, 0.4, 4.0], [0.20, 0.6, 5.0], [0.0, 0.0, 0.0]],
+	"raptor": [[0.45, 2.2, 8.0], [0.60, 2.8, 9.0], [0.90, 3.4, 10.0]],
+}
+const BLEED_BONUS := {"para": [0.0, 1.0], "trike": [0.0, 1.0],
+	"compy": [0.0, 1.0], "raptor": [0.15, 1.35]} # [chance+, dps x]
+## Rest (v0.7.2): heal fraction of max HP/s, bleed staunch seconds
+## per stack removed, stamina regen multiplier while resting.
+const REST := {"heal_frac": 0.022, "staunch_per_stack": 2.5,
+	"stamina_mult": 3.0, "rise_time": 0.7, "cover_mult": 1.5}
 
 const TABLE := {
 	"para": {
@@ -191,3 +208,10 @@ static func attacks(id: String) -> Array:
 
 static func attack(id: String, slot: int) -> Dictionary:
 	return TABLE[id]["attacks"][clampi(slot, 0, 2)]
+
+## Bleed profile [chance, dps, duration] incl. species bonus (raptor).
+static func bleed_profile(id: String, slot: int) -> Array:
+	var b: Array = BLEED[id][clampi(slot, 0, 2)]
+	var bonus: Array = BLEED_BONUS[id]
+	return [minf(0.97, float(b[0]) + float(bonus[0])),
+		float(b[1]) * float(bonus[1]), float(b[2])]

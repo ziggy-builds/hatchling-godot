@@ -1,5 +1,11 @@
 extends Node3D
-## HATCHLING — Godot 3D (v0.7.1). Jurassic-valley rebuild of the 2D M1 slice.
+## HATCHLING — Godot 3D (v0.7.2).
+## v0.7.2 (Cat: blood system + rest, GitHub-informed): per-attack
+## bleed chance (species.gd BLEED), raptor bonus chance/dps, stacking
+## severity tiers, blood trail drops + scent tracking, REST button
+## (lie down: staunch bleed, heal, stamina; vulnerable, slow rise,
+## damage interrupts). GitHub status-effect/blood addons evaluated
+## (CREDITS.md); patterns implemented originally. Jurassic-valley rebuild of the 2D M1 slice.
 ## v0.7.1 (Cat: left joystick side sometimes worked the camera):
 ## decisive touch zones — left 45% joystick-only full height (second
 ## left finger ignored, never orbit), right 55% orbit-only, buttons/
@@ -101,6 +107,13 @@ var player_slow_t := 0.0
 var player_slow_mult := 1.0
 var player_bleed_t := 0.0
 var player_bleed_dps := 0.0
+var player_bleed_stacks := 0 # v0.7.2 severity tiers 1..3
+var player_resting := false # v0.7.2 rest: staunch + heal, vulnerable
+var rest_t := 0.0
+var rise_t := 0.0 # slow rise from rest before control returns
+var blood_drops: Array = [] # pooled trail {pos,t,node}
+var blood_pool: Array = []
+var blood_acc := 0.0
 var latch_target: Dictionary = {} # host wild dino (compy ride / raptor flank latch)
 var latch_t := 0.0 # compy timed latch remaining (raptor latch is stamina-gated)
 var latch_active := false # v0.6.2 player attached to latch_target's flank
@@ -362,6 +375,11 @@ func _reset_player() -> void:
 	player_stun_t = 0.0
 	player_slow_t = 0.0
 	player_bleed_t = 0.0
+	player_bleed_dps = 0.0
+	player_bleed_stacks = 0
+	player_resting = false
+	rest_t = 0.0
+	rise_t = 0.0
 	latch_target = {}
 	latch_t = 0.0
 	latch_active = false
@@ -1148,7 +1166,8 @@ func _add_wild(species: String, pos: Vector3, scl: float) -> void:
 		"thirst": float(st["thirst_cap"]) * rng.randf_range(0.65, 0.95),
 		"hunt_t": 0.0, "bite_cd": 0.0, "atk_cd": 0.0, "flee_t": 0.0,
 		"atk1_cd": 0.0, "atk2_cd": 0.0, "stun_t": 0.0, "slow_t": 0.0,
-		"slow_mult": 1.0, "bleed_t": 0.0, "bleed_dps": 0.0,
+		"slow_mult": 1.0, "bleed_t": 0.0, "bleed_dps": 0.0, "bleed_stacks": 0,
+		"bleed_trail_t": 0.0, "resting": false,
 		"latch_t": 0.0, "latch_dps": 0.0, "startle_t": 0.0,
 		"graze": 0.0, "prey": null, "vel": Vector3.ZERO,
 		"anim_override": "", "anim_override_t": 0.0,
@@ -1333,6 +1352,8 @@ func _combat_feedback(victim_parts: Dictionary, pos: Vector3, dmg: float) -> voi
 func _damage_player(amount: float, from_pos: Vector3) -> void:
 	if amount <= 0.0 or dead_t > 0.0:
 		return
+	if player_resting:
+		_wake_from_rest("Attacked — you scramble up!")
 	hp = maxf(0.0, hp - amount)
 	if not player_parts.is_empty():
 		player_parts["flash_t"] = 0.16
@@ -1347,8 +1368,164 @@ func _damage_player(amount: float, from_pos: Vector3) -> void:
 		dmg_dir_t = 0.9
 	_spawn_puff(player_pos, Color(0.95, 0.55, 0.40, 0.42), 1.1)
 
+
+## --- v0.7.2 blood system (Cat) -------------------------------------
+## Attacks roll bleed chance (species.gd BLEED; raptor +chance/+dps
+## bonus, armour cuts chance). Wounds stack to severity tier 3: dps
+## grows, prey limps slower, blood trail drops mark the path and
+## raptors scent-track bleeding prey. Rest staunches + heals.
+func _bleed_slot(attacker_species: String, atk: Dictionary) -> int:
+	for i in 3:
+		if String(Species.attack(attacker_species, i)["id"]) == String(atk["id"]):
+			return i
+	return 0
+
+func _bleed_chance(attacker_species: String, atk: Dictionary, target_species: String) -> float:
+	var prof := Species.bleed_profile(attacker_species, _bleed_slot(attacker_species, atk))
+	var armour := float(Species.get_species(target_species)["armour"])
+	return clampf(float(prof[0]) * (1.0 - armour * 0.7), 0.0, 0.97)
+
+## Roll + apply bleed to a wild dino. force = dedicated bleed attack /
+## latch / debug. Returns true if a wound opened/stacked.
+func _apply_bleed_wild(d: Dictionary, atk: Dictionary, attacker_species: String,
+		dmg_mult: float = 1.0, force: bool = false) -> bool:
+	if attacker_species == "" or float(d["hp"]) <= 0.0:
+		return false
+	var prof := Species.bleed_profile(attacker_species, _bleed_slot(attacker_species, atk))
+	if float(prof[1]) <= 0.0:
+		return false
+	if not force and rng.randf() >= _bleed_chance(attacker_species, atk, d["species"]):
+		return false
+	var stacks := mini(3, int(d.get("bleed_stacks", 0)) + 1)
+	d["bleed_stacks"] = stacks
+	var dps := float(prof[1]) * dmg_mult * (0.7 + 0.3 * float(stacks))
+	d["bleed_dps"] = maxf(float(d["bleed_dps"]), dps) if stacks > 1 else dps
+	d["bleed_t"] = maxf(float(d["bleed_t"]), float(prof[2]))
+	d["slow_t"] = maxf(float(d["slow_t"]), float(prof[2]) * 0.6)
+	d["slow_mult"] = minf(float(d["slow_mult"]), 1.0 - 0.07 * float(stacks))
+	_spawn_puff(d["pos"], Color(0.72, 0.12, 0.10, 0.50), 0.8 + 0.25 * float(stacks))
+	_spawn_blood_drop(d["pos"], stacks)
+	return true
+
+func _apply_bleed_player(atk: Dictionary, attacker_species: String, force: bool = false) -> bool:
+	if attacker_species == "" or dead_t > 0.0:
+		return false
+	var prof := Species.bleed_profile(attacker_species, _bleed_slot(attacker_species, atk))
+	if float(prof[1]) <= 0.0:
+		return false
+	if not force and rng.randf() >= _bleed_chance(attacker_species, atk, player_species):
+		return false
+	player_bleed_stacks = mini(3, player_bleed_stacks + 1)
+	var dps := float(prof[1]) * (0.7 + 0.3 * float(player_bleed_stacks))
+	player_bleed_dps = maxf(player_bleed_dps, dps) if player_bleed_stacks > 1 else dps
+	player_bleed_t = maxf(player_bleed_t, float(prof[2]))
+	player_slow_t = maxf(player_slow_t, float(prof[2]) * 0.6)
+	player_slow_mult = minf(player_slow_mult, 1.0 - 0.07 * float(player_bleed_stacks))
+	_spawn_puff(player_pos, Color(0.72, 0.12, 0.10, 0.50), 0.9)
+	_spawn_blood_drop(player_pos, player_bleed_stacks)
+	_show_toast("You're bleeding! Rest (REST button) to stop it")
+	return true
+
+## Stylized blood-trail drop: pooled flattened disc, fades in 25s.
+func _spawn_blood_drop(pos: Vector3, severity: int = 1) -> void:
+	var node: MeshInstance3D = null
+	if not blood_pool.is_empty():
+		node = blood_pool.pop_back()
+	elif blood_drops.size() < 70:
+		node = MeshInstance3D.new()
+		var sm := SphereMesh.new()
+		sm.radius = 0.5
+		sm.height = 1.0
+		sm.radial_segments = 10
+		sm.rings = 4
+		node.mesh = sm
+		var mat := StandardMaterial3D.new()
+		mat.albedo_color = Color(0.45, 0.07, 0.06, 0.85)
+		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		mat.roughness = 0.35
+		node.material_override = mat
+		add_child(node)
+	else:
+		var old: Dictionary = blood_drops.pop_front()
+		node = old["node"]
+	var scl := 0.55 + 0.30 * float(severity)
+	node.visible = true
+	node.scale = Vector3(scl, 0.10, scl * 0.8)
+	node.position = Vector3(pos.x + rng.randf_range(-0.4, 0.4),
+		height_at(pos.x, pos.z) + 0.06, pos.z + rng.randf_range(-0.4, 0.4))
+	blood_drops.append({"pos": node.position, "t": 25.0, "node": node})
+
+func _update_blood_drops(delta: float) -> void:
+	for b in blood_drops.duplicate():
+		b["t"] = float(b["t"]) - delta
+		if float(b["t"]) <= 0.0:
+			(b["node"] as Node3D).visible = false
+			blood_pool.append(b["node"])
+			blood_drops.erase(b)
+
+## --- v0.7.2 rest system (Cat) ---------------------------------------
+## REST button / T: lie down — bleed staunches stack by stack, HP
+## heals, stamina refills fast. Vulnerable: no attacks, slow rise,
+## damage interrupts. Cover (trees/rocks) or herd nearby = faster.
+func rest_cover_mult() -> float:
+	for c in colliders:
+		if Vector2(player_pos.x - float(c["x"]), player_pos.z - float(c["z"])).length() < 13.0:
+			return float(Species.REST["cover_mult"])
+	for d in wild:
+		if d["species"] == player_species and Vector2(d["pos"].x - player_pos.x, d["pos"].z - player_pos.z).length() < 26.0:
+			return float(Species.REST["cover_mult"])
+	return 1.0
+
+func toggle_rest() -> bool:
+	if player_resting:
+		_wake_from_rest("You get up")
+		return true
+	if not started or dead_t > 0.0 or latch_active or player_stun_t > 0.0 \
+			or not player_latched_by.is_empty() or rise_t > 0.0:
+		return false
+	player_resting = true
+	rest_t = 0.0
+	player_vel = Vector3.ZERO
+	_show_toast("Resting… bleed staunches, HP heals (REST/T to rise)")
+	return true
+
+func _wake_from_rest(msg: String = "") -> void:
+	if not player_resting:
+		return
+	player_resting = false
+	rise_t = float(Species.REST["rise_time"]) # slow to rise: vulnerable
+	if msg != "":
+		_show_toast(msg)
+
+func _update_rest(delta: float) -> void:
+	rise_t = maxf(0.0, rise_t - delta)
+	if not player_resting:
+		return
+	rest_t += delta
+	var cover := rest_cover_mult()
+	# Staunch: one severity stack per staunch_per_stack seconds.
+	if player_bleed_stacks > 0 and rest_t >= float(Species.REST["staunch_per_stack"]) / cover:
+		rest_t = 0.0
+		player_bleed_stacks -= 1
+		if player_bleed_stacks <= 0:
+			player_bleed_t = 0.0
+			player_bleed_dps = 0.0
+			_show_toast("Bleeding stopped. Resting heals you")
+		else:
+			player_bleed_dps *= 0.65
+	# Heal + stamina (hunger/thirst keep draining in _update_stats).
+	hp = minf(hp_max(), hp + hp_max() * float(Species.REST["heal_frac"]) * cover * delta)
+	stamina = minf(stamina_pool(), stamina + float(P()["stamina_regen_idle"]) \
+		* float(Species.REST["stamina_mult"]) * delta)
+	# Predator close: warn (sense_warning also covers raptors).
+	if player_species != "raptor":
+		for d in wild:
+			if d["species"] == "raptor" and Vector2(d["pos"].x - player_pos.x, d["pos"].z - player_pos.z).length() < 26.0:
+				prompt = "Resting — predator close! REST/T to rise"
+				break
+
 ## Apply an attack's status effect to a wild dino.
-func _apply_effect_wild(d: Dictionary, atk: Dictionary, dmg_mult: float = 1.0) -> void:
+func _apply_effect_wild(d: Dictionary, atk: Dictionary, dmg_mult: float = 1.0, attacker_species: String = "") -> void:
 	var eff := String(atk["effect"])
 	var dur := float(atk["effect_dur"])
 	var power := float(atk["effect_power"])
@@ -1365,15 +1542,16 @@ func _apply_effect_wild(d: Dictionary, atk: Dictionary, dmg_mult: float = 1.0) -
 				d["slow_t"] = maxf(float(d["slow_t"]), dur)
 				d["slow_mult"] = minf(float(d["slow_mult"]), 0.45)
 		"bleed":
-			d["bleed_t"] = maxf(float(d["bleed_t"]), dur)
-			d["bleed_dps"] = maxf(float(d["bleed_dps"]), power * dmg_mult)
-			d["slow_t"] = maxf(float(d["slow_t"]), dur * 0.6) # wounded limp
-			d["slow_mult"] = minf(float(d["slow_mult"]), 0.78)
+			# Dedicated bleed attack: always opens/stacks a wound.
+			_apply_bleed_wild(d, atk, attacker_species, dmg_mult, true)
 		"latch":
 			d["latch_t"] = maxf(float(d["latch_t"]), dur)
 			d["latch_dps"] = maxf(float(d["latch_dps"]), power * dmg_mult)
 		"startle":
 			d["startle_t"] = maxf(float(d["startle_t"]), dur)
+	# Every other attack rolls its bleed chance (raptor bonus inside).
+	if eff != "bleed" and attacker_species != "":
+		_apply_bleed_wild(d, atk, attacker_species, dmg_mult)
 
 ## Damage + knockback + effect on one wild dino from a player attack.
 ## Returns true if it died (carcass + respawn handled).
@@ -1389,7 +1567,7 @@ func _hit_wild(d: Dictionary, atk: Dictionary, dmg_mult: float) -> bool:
 	# compy flies (capped). Kick/stomp are the big space-makers.
 	var mass_k := clampf(sqrt(float(P()["mass"]) / float(tst["mass"])), 0.25, 3.0)
 	d["vel"] = away * clampf(float(atk["knockback"]) * mass_k, 0.0, 16.0)
-	_apply_effect_wild(d, atk, dmg_mult)
+	_apply_effect_wild(d, atk, dmg_mult, player_species)
 	if float(d["hp"]) <= 0.0:
 		_show_toast("You killed the %s!" % tst["name"])
 		if latch_target == d and latch_active:
@@ -1416,6 +1594,9 @@ func _attack_target(atk: Dictionary) -> Dictionary:
 
 ## Fire attack slot 0/1/2. Works while steering/orbiting/sprinting.
 func try_attack(slot: int) -> bool:
+	if player_resting or rise_t > 0.0:
+		_wake_from_rest("You rise to fight") # can't attack lying down
+		return false
 	if latch_active:
 		_detach_player_latch("jump") # any attack button = JUMP OFF
 		return true
@@ -1575,6 +1756,8 @@ func _attach_player_latch(host: Dictionary, kind: String) -> void:
 	latch_buck_t = float(_latch_params()["latch_buck_interval"])
 	latch_side = _side_from(player_pos, host["pos"], float(host["yaw"]))
 	host["latched_by"] = int(host.get("latched_by", 0)) + 1
+	if kind == "raptor":
+		_apply_bleed_wild(host, Species.attack("raptor", 1), "raptor", 1.0, true)
 	attack_t = maxf(attack_t, 0.55)
 	attack_clip = "attack"
 	_spawn_puff(host["pos"], Color(0.92, 0.82, 0.62, 0.42), 1.2)
@@ -1852,6 +2035,9 @@ func _kill_wild(d: Dictionary) -> void:
 	d["stun_t"] = 0.0
 	d["slow_t"] = 0.0
 	d["bleed_t"] = 0.0
+	d["bleed_dps"] = 0.0
+	d["bleed_stacks"] = 0
+	d["resting"] = false
 	d["latch_t"] = 0.0
 	d["startle_t"] = 0.0
 	d["hunt_t"] = 0.0
@@ -1918,6 +2104,9 @@ func _nearest_meat_dist() -> float:
 	return Vector2(m["pos"].x - player_pos.x, m["pos"].z - player_pos.z).length()
 
 func try_eat_drink() -> void:
+	if player_resting:
+		_wake_from_rest("You get up")
+		return
 	if not started or dead_t > 0.0 or eat_cd > 0.0:
 		return
 	eat_cd = 0.35
@@ -2004,7 +2193,7 @@ func debug_state() -> Dictionary:
 		"started": started, "player_pos": player_pos, "hp": hp, "hunger": hunger,
 		"thirst": thirst, "growth": growth, "stage": stage_name(),
 		"wild_total": wild.size(), "counts": counts, "ferns": ferns.size(),
-		"day": day, "day_t": day_t, "version": "0.7.1",
+		"day": day, "day_t": day_t, "version": "0.7.2",
 		"player_species": player_species, "selected_species": selected_species,
 		"diet": P()["diet"], "meats": meats.size(),
 		"hp_max": hp_max(), "hunger_cap": hunger_cap(), "thirst_cap": thirst_cap(),
@@ -3228,7 +3417,7 @@ func debug_layout_checks() -> Dictionary:
 		var joy_r: float = lay["joy_hint_radius"]
 		var joy_rect := Rect2(lay["joy_hint_center"] - Vector2(joy_r, joy_r), Vector2(joy_r, joy_r) * 2.0)
 		var btns: Array = [lay["btn_bite"], lay["btn_atk1"], lay["btn_atk2"],
-			lay["btn_sprint"], lay["btn_eat"]]
+			lay["btn_sprint"], lay["btn_eat"], lay["btn_rest"]]
 		var inside := true
 		var clear := true
 		for b in btns:
@@ -3246,11 +3435,12 @@ func debug_layout_checks() -> Dictionary:
 		var ar: float = lay["atk_radius"]
 		# Pairwise edge gaps across all 5 cluster buttons (v0.5.1).
 		var centres: Array = [lay["btn_bite_center"], lay["btn_atk1_center"],
-			lay["btn_atk2_center"], lay["btn_sprint_center"], lay["btn_eat_center"]]
-		var radii: Array = [br, ar, ar, sr, sr]
+			lay["btn_atk2_center"], lay["btn_sprint_center"], lay["btn_eat_center"],
+			lay["btn_rest_center"]]
+		var radii: Array = [br, ar, ar, sr, sr, float(lay["rest_radius"])]
 		var gap_min := 1e9
-		for i in 5:
-			for j in range(i + 1, 5):
+		for i in 6:
+			for j in range(i + 1, 6):
 				gap_min = minf(gap_min, (centres[i] as Vector2).distance_to(centres[j])
 					- float(radii[i]) - float(radii[j]))
 		var phone := vp.x <= 1000.0 and vp.y <= 1000.0
@@ -3298,7 +3488,8 @@ func debug_layout_checks() -> Dictionary:
 			"joy_diameter": float(lay["joy_base_radius"]) * 2.0,
 			"btn_bite": lay["btn_bite"], "btn_sprint": lay["btn_sprint"],
 			"btn_atk1": lay["btn_atk1"], "btn_atk2": lay["btn_atk2"],
-			"btn_eat": lay["btn_eat"], "mm_radius": mm_r,
+			"btn_eat": lay["btn_eat"], "btn_rest": lay["btn_rest"],
+			"rest_diameter": float(lay["rest_radius"]) * 2.0, "mm_radius": mm_r,
 			"bar_size": (lay["bars"][0] as Rect2).size,
 			"camera": camera_params(vp),
 		}
@@ -3308,6 +3499,83 @@ func debug_layout_checks() -> Dictionary:
 	out["cam_dist_now"] = cam_dist
 	get_tree().root.size = old_size
 	return out
+
+
+## Verification v0.7.2: bleed chance/bonus/stacks/DoT + rest staunch/
+## heal/interrupt + wild rest. Restores a clean para run after.
+func debug_bleed_checks() -> Dictionary:
+	var r := {}
+	# Raptor bonus asserted from the table.
+	var rb := Species.bleed_profile("raptor", 0)
+	var pb := Species.bleed_profile("para", 0)
+	r["raptor_bite_chance"] = float(rb[0])
+	r["para_bite_chance"] = float(pb[0])
+	r["raptor_bonus_ok"] = float(rb[0]) > float(pb[0]) + 0.3 and float(rb[1]) > float(pb[1]) * 2.0
+	r["slash_chance"] = float(Species.bleed_profile("raptor", 2)[0])
+	r["armour_cuts_chance"] = _bleed_chance("raptor", Species.attack("raptor", 0), "trike") \
+		< _bleed_chance("raptor", Species.attack("raptor", 0), "compy")
+	# Forced bleed on a wild trike: stacks, DoT total over 2s.
+	debug_start_as("raptor")
+	var trike: Dictionary = {}
+	for d in wild:
+		if d["species"] == "trike":
+			trike = d
+			break
+	trike["pos"] = player_pos + Vector3(6, 0, 0)
+	trike["hp"] = 260.0
+	var applied := _apply_bleed_wild(trike, Species.attack("raptor", 2), "raptor", 1.0, true)
+	_apply_bleed_wild(trike, Species.attack("raptor", 2), "raptor", 1.0, true)
+	r["bleed_applied"] = applied
+	r["bleed_stacks"] = int(trike["bleed_stacks"])
+	r["bleed_dps"] = float(trike["bleed_dps"])
+	var hp0 := float(trike["hp"])
+	for i in 20:
+		_update_wild(0.1)
+	r["dot_2s"] = hp0 - float(trike["hp"])
+	r["trail_drops"] = blood_drops.size()
+	# Rest: player bleeding -> rest staunches stacks + heals; damage wakes.
+	debug_start_as("para")
+	hp = hp_max() * 0.5
+	_apply_bleed_player(Species.attack("raptor", 2), "raptor", true)
+	_apply_bleed_player(Species.attack("raptor", 2), "raptor", true)
+	r["player_stacks"] = player_bleed_stacks
+	var rest_ok := toggle_rest()
+	r["rest_started"] = rest_ok and player_resting
+	var hp1 := hp
+	for i in 60: # 6s rest (cover may speed staunch)
+		_update_rest(0.1)
+	r["stacks_after_rest"] = player_bleed_stacks
+	r["healed"] = hp - hp1
+	r["rest_heals_ok"] = hp > hp1
+	_damage_player(3.0, player_pos + Vector3(4, 0, 0))
+	r["damage_interrupts_rest"] = not player_resting and rise_t > 0.0
+	r["attack_blocked_rising"] = not try_attack(0)
+	# Wild wounded rest: bleeding trike far from raptors rests + staunches.
+	for d in wild:
+		if d["species"] == "raptor":
+			d["pos"] = Vector3(-170, height_at(-170, 170), 170)
+	var wt: Dictionary = {}
+	for d in wild:
+		if d["species"] == "trike":
+			wt = d
+			break
+	wt["pos"] = Vector3(60, height_at(60, 60), 60)
+	wt["hp"] = 100.0
+	_apply_bleed_wild(wt, Species.attack("raptor", 2), "raptor", 1.0, true)
+	var bleed_t0 := float(wt["bleed_t"])
+	for i in 30:
+		_update_wild(0.1)
+	r["wild_rest_state"] = String(wt["state"])
+	r["wild_resting"] = bool(wt.get("resting", false)) or String(wt["state"]) == "rest"
+	r["wild_staunch_faster"] = float(wt["bleed_t"]) < bleed_t0 - 3.0
+	r["sane"] = bool(r["raptor_bonus_ok"]) and bool(r["armour_cuts_chance"]) \
+		and applied and int(r["bleed_stacks"]) == 2 and float(r["dot_2s"]) > 3.0 \
+		and int(r["trail_drops"]) > 0 and bool(r["rest_started"]) \
+		and int(r["stacks_after_rest"]) < 2 and bool(r["rest_heals_ok"]) \
+		and bool(r["damage_interrupts_rest"]) and bool(r["attack_blocked_rising"]) \
+		and bool(r["wild_resting"]) and bool(r["wild_staunch_faster"])
+	debug_start_as("para")
+	return r
 
 ## Verification: movement numbers as assertions (v0.2.4).
 func debug_movement_checks() -> Dictionary:
@@ -3358,6 +3626,7 @@ func _process(delta: float) -> void:
 	shake_amt = maxf(0.0, shake_amt - delta * 1.4)
 	dmg_dir_t = maxf(0.0, dmg_dir_t - delta)
 	_update_puffs(delta)
+	_update_blood_drops(delta)
 	time_alive += delta
 	herd_toast_cd = maxf(0.0, herd_toast_cd - delta)
 	if toast_t > 0.0:
@@ -3457,9 +3726,18 @@ func _update_player(delta: float) -> void:
 	player_slow_t = maxf(0.0, player_slow_t - delta)
 	if player_slow_t <= 0.0:
 		player_slow_mult = 1.0
-	if player_bleed_t > 0.0:
+	_update_rest(delta) # v0.7.2 staunch/heal before bleed tick
+	if player_bleed_t > 0.0 and not player_resting:
 		player_bleed_t = maxf(0.0, player_bleed_t - delta)
 		hp = maxf(0.0, hp - player_bleed_dps * delta)
+		blood_acc += delta
+		if blood_acc > 0.65: # drip trail while moving/bleeding
+			blood_acc = 0.0
+			_spawn_blood_drop(player_pos, player_bleed_stacks)
+			_spawn_puff(player_pos, Color(0.72, 0.12, 0.10, 0.45), 0.55)
+		if player_bleed_t <= 0.0:
+			player_bleed_stacks = 0
+			player_bleed_dps = 0.0
 	# v0.6.2 latch: compy timed ride / raptor flank latch (stamina
 	# drain, DoT, host buck). Steering suspended while attached.
 	_update_player_latch(delta)
@@ -3496,6 +3774,11 @@ func _update_player(delta: float) -> void:
 		input = keys.normalized() # diagonal == cardinal speed
 	if Input.is_key_pressed(KEY_E):
 		try_eat_drink()
+	if Input.is_key_pressed(KEY_T) and not bool(_key_prev.get(KEY_T, false)):
+		toggle_rest() # v0.7.2 rest / rise
+	_key_prev[KEY_T] = Input.is_key_pressed(KEY_T)
+	if player_resting and input.length() > 0.35:
+		_wake_from_rest("You get up") # steering input rises (slow)
 	# Attack keys edge-triggered (hold does not auto-rotate the kit):
 	# Space/F/1 bite, Q/2 unique1, R/3 unique2.
 	for pair in [[KEY_SPACE, 0], [KEY_F, 0], [KEY_1, 0], [KEY_Q, 1], [KEY_2, 1], [KEY_R, 2], [KEY_3, 2]]:
@@ -3508,8 +3791,8 @@ func _update_player(delta: float) -> void:
 	var pst := P()
 	var base_speed := float(pst["top_speed"]) * float(Species.STAGE_SPEED_MULT[stage_idx()])
 	var mag := shape_input_mag(clampf(input.length(), 0.0, 1.0))
-	if player_stun_t > 0.0 or latch_active:
-		mag = 0.0 # pinned / latched: no steering until it ends
+	if player_stun_t > 0.0 or latch_active or player_resting or rise_t > 0.0:
+		mag = 0.0 # pinned / latched / resting / rising: no steering
 	elif player_slow_t > 0.0:
 		mag *= player_slow_mult
 	if not player_latched_by.is_empty():
@@ -3583,6 +3866,11 @@ func _update_player(delta: float) -> void:
 	player_pos.y = player_y_smooth
 	graze_amt = maxf(0.0, graze_amt - delta * 0.8)
 	_place(player_parts, player_pos, player_yaw, player_scale())
+	if player_resting or rise_t > 0.0: # lie-down pose: lowered, settled
+		var rroot := player_parts["root"] as Node3D
+		var lie := 1.0 if player_resting else clampf(rise_t / float(Species.REST["rise_time"]), 0.0, 1.0)
+		rroot.scale.y *= lerpf(1.0, 0.68, lie)
+		rroot.position.y -= 0.18 * player_scale() * lie
 	# Attack motion visuals: leap hop, stomp squash pulse, screech shake.
 	if attack_motion_t > 0.0:
 		var root := player_parts["root"] as Node3D
@@ -3614,6 +3902,12 @@ func _update_player(delta: float) -> void:
 					prey_name = String(Species.get_species(wd["species"])["name"])
 		if prey_d < float(pst["smell"]):
 			sense_warning = "Prey scent: %s nearby" % prey_name
+		# Bleeding prey smells stronger: scent range x1.6, named.
+		for wd in wild:
+			if int(wd.get("bleed_stacks", 0)) > 0:
+				var bd := Vector2(wd["pos"].x - player_pos.x, wd["pos"].z - player_pos.z).length()
+				if bd < float(pst["smell"]) * 1.6:
+					sense_warning = "Blood scent: wounded %s nearby!" % Species.get_species(wd["species"])["name"]
 	else:
 		for wd in wild:
 			if wd["species"] == "raptor":
@@ -3622,7 +3916,12 @@ func _update_player(delta: float) -> void:
 					sense_warning = "Raptor near the herd!" if player_species == "trike" else "You hear a raptor close by!"
 				elif rd < float(pst["sight"]):
 					sense_warning = "Raptor scent on the wind…"
-	if latch_active and latch_kind == "raptor":
+	if player_resting:
+		if prompt == "" or not prompt.begins_with("Resting — predator"):
+			prompt = "Resting… %s REST/T to rise" % ("bleeding staunching · " if player_bleed_stacks > 0 else "healing · ")
+	elif player_bleed_stacks > 0:
+		prompt = "You're bleeding x%d! REST to stop it" % player_bleed_stacks
+	elif latch_active and latch_kind == "raptor":
 		prompt = "LATCHED! Stamina draining — POUNCE = JUMP OFF"
 	elif not player_latched_by.is_empty():
 		prompt = "Raptor latched on! Shake: mash SPRINT / attacks!"
@@ -3675,6 +3974,11 @@ func _respawn() -> void:
 	player_stun_t = 0.0
 	player_slow_t = 0.0
 	player_bleed_t = 0.0
+	player_bleed_dps = 0.0
+	player_bleed_stacks = 0
+	player_resting = false
+	rest_t = 0.0
+	rise_t = 0.0
 	latch_target = {}
 	latch_t = 0.0
 	latch_active = false
@@ -3735,7 +4039,7 @@ func _wild_use_attack(d: Dictionary, slot: int) -> Dictionary:
 	return atk
 
 ## Status effect on the player from a wild attack.
-func _apply_effect_player(atk: Dictionary) -> void:
+func _apply_effect_player(atk: Dictionary, attacker_species: String = "") -> void:
 	match String(atk["effect"]):
 		"slow":
 			player_slow_t = maxf(player_slow_t, float(atk["effect_dur"]))
@@ -3749,10 +4053,9 @@ func _apply_effect_player(atk: Dictionary) -> void:
 				player_slow_t = maxf(player_slow_t, float(atk["effect_dur"]))
 				player_slow_mult = minf(player_slow_mult, 0.5)
 		"bleed":
-			player_bleed_t = maxf(player_bleed_t, float(atk["effect_dur"]))
-			player_bleed_dps = maxf(player_bleed_dps, float(atk["effect_power"]))
-			player_slow_t = maxf(player_slow_t, float(atk["effect_dur"]) * 0.6)
-			player_slow_mult = minf(player_slow_mult, 0.82)
+			_apply_bleed_player(atk, attacker_species, true)
+	if String(atk["effect"]) != "bleed" and attacker_species != "":
+		_apply_bleed_player(atk, attacker_species)
 
 ## --- v0.6.1 Triceratops herd defence (Cat: "go into defense or
 ## hostile mode when predators are close not run away") ---
@@ -3842,8 +4145,20 @@ func _update_wild(delta_in: float) -> void:
 		# DoT effects: bleed + compy latch tick through armour lightly
 		# (already armour-adjusted on application via dps values).
 		if float(d["bleed_t"]) > 0.0:
-			d["bleed_t"] = maxf(0.0, float(d["bleed_t"]) - delta)
-			d["hp"] = float(d["hp"]) - float(d["bleed_dps"]) * delta
+			# v0.7.2: resting wild dinos staunch instead of draining.
+			if bool(d.get("resting", false)):
+				d["bleed_t"] = maxf(0.0, float(d["bleed_t"]) - delta * 2.5)
+			else:
+				d["bleed_t"] = maxf(0.0, float(d["bleed_t"]) - delta)
+				d["hp"] = float(d["hp"]) - float(d["bleed_dps"]) * delta
+				d["bleed_trail_t"] = float(d.get("bleed_trail_t", 0.0)) + delta
+				if float(d["bleed_trail_t"]) > 0.8 and _far_d < 130.0:
+					d["bleed_trail_t"] = 0.0
+					_spawn_blood_drop(d["pos"], int(d.get("bleed_stacks", 1)))
+					_spawn_puff(d["pos"], Color(0.72, 0.12, 0.10, 0.45), 0.6)
+			if float(d["bleed_t"]) <= 0.0:
+				d["bleed_stacks"] = 0
+				d["bleed_dps"] = 0.0
 		if float(d["latch_t"]) > 0.0:
 			d["latch_t"] = maxf(0.0, float(d["latch_t"]) - delta)
 			d["hp"] = float(d["hp"]) - float(d["latch_dps"]) * delta
@@ -3869,6 +4184,7 @@ func _update_wild(delta_in: float) -> void:
 			_update_raptor(d, delta, night, dist_player)
 			continue
 		# Herbivores / prey
+		d["resting"] = false # re-set below only in rest branches
 		var threat: Vector3 = Vector3.INF
 		var threat_d := 1e9
 		for o in wild:
@@ -3939,7 +4255,7 @@ func _update_wild(delta_in: float) -> void:
 				if o["species"] == "raptor" and Vector2(o["pos"].x - pos.x, o["pos"].z - pos.z).length() < float(stomp["range"]):
 					o["hp"] = float(o["hp"]) - Species.damage_taken("raptor", float(stomp["damage"]))
 					o["vel"] = Vector3(o["pos"].x - pos.x, 0, o["pos"].z - pos.z).normalized() * float(stomp["knockback"])
-					_apply_effect_wild(o, stomp)
+					_apply_effect_wild(o, stomp, 1.0, "trike")
 					o["flee_t"] = 4.0
 					o["hunt_t"] = -8.0
 			if player_species == "raptor" and started and dead_t <= 0.0 and dist_player < float(stomp["range"]):
@@ -3947,7 +4263,7 @@ func _update_wild(delta_in: float) -> void:
 					_detach_player_latch("buck") # stomp shakes the latch loose
 				_damage_player(Species.damage_taken("raptor", float(stomp["damage"])), pos)
 				player_vel += Vector3(player_pos.x - pos.x, 0, player_pos.z - pos.z).normalized() * float(stomp["knockback"])
-				_apply_effect_player(stomp)
+				_apply_effect_player(stomp, "trike")
 				_show_toast("The Triceratops stomped you!")
 			elif dist_player < 60.0:
 				_show_toast("The Triceratops stomped!")
@@ -3959,7 +4275,7 @@ func _update_wild(delta_in: float) -> void:
 					o["hp"] = float(o["hp"]) - Species.damage_taken("raptor", float(gore["damage"]))
 					var kaway := Vector3(o["pos"].x - pos.x, 0, o["pos"].z - pos.z).normalized()
 					o["vel"] = kaway * float(gore["knockback"])
-					_apply_effect_wild(o, gore)
+					_apply_effect_wild(o, gore, 1.0, "trike")
 					o["flee_t"] = 4.0
 					o["hunt_t"] = -8.0
 					if dist_player < 60.0:
@@ -3972,7 +4288,7 @@ func _update_wild(delta_in: float) -> void:
 			var screech := _wild_use_attack(d, 2)
 			for o in wild:
 				if o["species"] == "raptor" and Vector2(o["pos"].x - pos.x, o["pos"].z - pos.z).length() < float(screech["range"]):
-					_apply_effect_wild(o, screech)
+					_apply_effect_wild(o, screech, 1.0, "compy")
 					o["flee_t"] = maxf(float(o["flee_t"]), 1.4)
 					o["hunt_t"] = minf(float(o["hunt_t"]), -3.0)
 		elif species == "compy" and threat_d < 6.0 and float(d["atk1_cd"]) <= 0.0 \
@@ -3988,7 +4304,7 @@ func _update_wild(delta_in: float) -> void:
 			var gore_p := _wild_use_attack(d, 1)
 			_damage_player(Species.damage_taken("raptor", float(gore_p["damage"])), pos)
 			player_vel += Vector3(player_pos.x - pos.x, 0, player_pos.z - pos.z).normalized() * float(gore_p["knockback"])
-			_apply_effect_player(gore_p)
+			_apply_effect_player(gore_p, "trike")
 			_show_toast("The Triceratops gored you!")
 		if _prey_flees_player(species, dist_player) and dist_player < threat_d:
 			threat = player_pos
@@ -4057,8 +4373,17 @@ func _update_wild(delta_in: float) -> void:
 			speed = float(hst["wander_speed"]) * float(d["scale"]) * 1.7
 			if dist_player > 55.0:
 				speed = Species.sprint_top(species, float(d["scale"])) * 0.8
+		elif (int(d.get("bleed_stacks", 0)) > 0 or float(d["hp"]) < float(hst["hp"]) * 0.45) \
+				and threat_d > flee_r * 1.6 and float(d["flee_t"]) <= 0.0:
+			# v0.7.2 wounded rest: lie down, staunch bleed, heal.
+			d["state"] = "rest"
+			d["resting"] = true
+			speed = 0.0
+			graze_target = 0.3
+			d["hp"] = minf(float(hst["hp"]), float(d["hp"]) + float(hst["hp"]) * float(Species.REST["heal_frac"]) * delta)
 		elif night and float(hst["night_activity"]) < 0.5:
 			d["state"] = "rest"
+			d["resting"] = true
 			speed = 0.0
 			graze_target = 0.35
 		else:
@@ -4097,6 +4422,9 @@ func _update_raptor(d: Dictionary, delta: float, night: bool, dist_player: float
 	var hunger_frac := 1.0 - float(d["hunger"]) / float(rst["hunger_cap"])
 	var aggro_r := float(rst["sight"]) * (float(rst["night_activity"]) if night else 1.0)
 	aggro_r = maxf(aggro_r, float(rst["smell"]) * 0.62) * lerpf(0.85, 1.20, hunger_frac)
+	# v0.7.2 blood scent: bleeding player/prey is tracked from further.
+	if player_bleed_stacks > 0 and _raptor_would_hunt_player(hunger_frac):
+		aggro_r *= 1.45
 	# Choose prey: player if close/small, else nearest compy
 	var prey_pos := Vector3.INF
 	var prey_d := 1e9
@@ -4110,6 +4438,8 @@ func _update_raptor(d: Dictionary, delta: float, night: bool, dist_player: float
 		for o in wild:
 			if o["species"] == "compy":
 				var dd := Vector2(o["pos"].x - pos.x, o["pos"].z - pos.z).length()
+				if int(o.get("bleed_stacks", 0)) > 0:
+					dd *= 0.55 # bleeding prey preferred (blood scent)
 				if dd < prey_d:
 					prey_d = dd
 					prey_pos = o["pos"]
@@ -4180,7 +4510,7 @@ func _update_raptor(d: Dictionary, delta: float, night: bool, dist_player: float
 						_attach_wild_latch(d, {}, true) # flank latch (v0.6.2)
 					else:
 						_show_toast("A raptor pounces!")
-						_apply_effect_player(pounce)
+						_apply_effect_player(pounce, "raptor")
 				elif not prey_host.is_empty():
 					prey_host["hp"] = float(prey_host["hp"]) - Species.damage_taken("trike", float(pounce["damage"]))
 					_attach_wild_latch(d, prey_host, false)
@@ -4192,7 +4522,7 @@ func _update_raptor(d: Dictionary, delta: float, night: bool, dist_player: float
 					and float(d["stamina"]) >= float(Species.attack("raptor", 2)["stamina"]):
 				var slash := _wild_use_attack(d, 2)
 				_damage_player(Species.damage_taken(player_species, float(slash["damage"])), pos)
-				_apply_effect_player(slash)
+				_apply_effect_player(slash, "raptor")
 				_show_toast("A raptor slashed you — you're bleeding!")
 			elif prey_d < 2.6 and float(d["bite_cd"]) <= 0.0 and prey_host.is_empty():
 				d["bite_cd"] = float(rst["attack_cd"])
@@ -4201,6 +4531,7 @@ func _update_raptor(d: Dictionary, delta: float, night: bool, dist_player: float
 				_sound_hook("raptor_bite", pos)
 				if prey_is_player:
 					_damage_player(Species.damage_taken(player_species, float(rst["damage"])), pos)
+					_apply_bleed_player(Species.attack("raptor", 0), "raptor")
 					var kb := Vector3(player_pos.x - pos.x, 0, player_pos.z - pos.z).normalized()
 					player_vel += kb * float(rst["damage"]) * 0.06 # light predator, small shove
 					_show_toast("A raptor bit you! Run!")

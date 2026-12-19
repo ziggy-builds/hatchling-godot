@@ -11,9 +11,26 @@ watch the tree line — wild raptors hunt at dusk, trike herds defend their own,
 compys zigzag away, and your own kind (herd/flock/pack) stays close.
 4-minute day/night cycle with dawn gold, dusk orange, and moonlit nights.
 
-Version: v0.7.1
+Version: v0.7.2
 
 ## Changelog
+- v0.7.2 (2026-12-19, Cat: "Use Github to add a blood system
+  allowing raptors to bleed out prey, having attacks having the
+  chance to make the opponent bleed, give raptors a bonus on their
+  attacks cause bleeding. Add a rest system to stop bleeding and
+  heal"): per-attack bleed chance/dps/duration in species.gd BLEED
+  (raptor bonus +0.15 chance, 1.35x dps on every attack — bite
+  60% / pounce 75% / slash 97% before armour; armour cuts chance).
+  Wounds stack to severity x3 (dps + limp slow grow), stylized
+  blood puffs + trail drops (minimap dots), raptors scent-track
+  bleeding prey from further (blood scent warning for raptor
+  player). REST button / T: lie down — bleed staunches stack by
+  stack, HP heals 2.2% max/s, stamina refills 3x; cover/herd
+  nearby 1.5x faster. Vulnerable: no attacks, 0.7s slow rise,
+  damage interrupts, predator-close warning. Wild wounded dinos
+  rest to staunch/heal too. GitHub status-effect/blood addons
+  evaluated (CREDITS.md); patterns implemented originally.
+  debug_bleed_checks.
 - v0.7.1 (2026-12-19, Cat: "The left side with joystick wants to
   work the camera sometimes instead of just the right side"):
   decisive touch zones. Root cause: joystick only claimed touches

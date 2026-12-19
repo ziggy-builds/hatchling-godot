@@ -113,6 +113,25 @@ MSAA caps, MultiMesh visibility ranges, AI tick staggering and HUD
 ghost bars follow standard Godot mobile-optimization practice;
 code is original.
 
+## Blood/bleed + rest approach (v0.7.2)
+
+No third-party status-effect or blood code/assets are shipped.
+Candidates were evaluated on GitHub (repository search: godot
+status effects / godot damage over time / godot blood particles /
+godot buff debuff): don-tnowe/godot-wyvernshield (MIT, deprecated
+Godot 3 combat framework), JBSnippets/godot4-hitzone-status-effects
+(MIT, scene-node hitzone component), ClarkWain/godot-arpg-kit (MIT,
+2D ARPG component kit), gamespice-platform/effects (MIT, Godot 4.7+
+addon family), profesorshader/shader-blood-spray-particles (MIT,
+particle shader), papercavegames/BloodSpatterEffect and
+kubsterman/directional-blood-splatter (no license stated). The
+scene-node/component addons don't fit the data-driven dino
+dictionaries, and gore-realism splatter isn't the game's tone.
+The shipped system follows the standard patterns those projects
+use — data-driven status table (chance/dps/duration/stacks),
+tick-based DoT, pooled stylized particles/trail decals, and a
+rest/staunch recovery state — implemented originally.
+
 ## Everything else
 
 World, terrain, vegetation, code and audio-free systems are original

@@ -59,7 +59,7 @@ extends Control
 var game: Node = null
 const Species := preload("res://scripts/species.gd")
 const MOUSE_ID := -100
-const VERSION := "v0.7.1"
+const VERSION := "v0.7.2"
 var touches: Dictionary = {} # pointer id -> {role:String, pos:Vector2, origin:Vector2}
 var joy_active := false
 var joy_id := -1
@@ -68,6 +68,7 @@ var joy_vec := Vector2.ZERO
 var orbit_id := -1
 var sprint_held := false
 var eat_held := false
+var rest_held := false # v0.7.2 REST button held visual
 var bite_held := false
 var attack_held := [false, false, false] # v0.5.1 per-attack held state
 var eat_repeat_t := 0.0 # hold-to-repeat timer for EAT/DRINK
@@ -82,6 +83,7 @@ var btn_sprint := Rect2()
 var btn_bite := Rect2()
 var btn_atk1 := Rect2() # v0.5.1 unique attack 1
 var btn_atk2 := Rect2() # v0.5.1 unique attack 2
+var btn_rest := Rect2() # v0.7.2 rest/wake
 var btn_play := Rect2()
 var hit_eat := Rect2() # hit areas are larger than the visuals
 var look_minus := Rect2() # v0.3.5 LOOK sensitivity -/+ (title + HUD)
@@ -137,11 +139,14 @@ static func compute_layout(vp: Vector2) -> Dictionary:
 	var atk2_c: Vector2
 	var sprint_c: Vector2
 	var eat_c: Vector2
+	var rest_c: Vector2
+	var rest_r := 36.0 * ui # ~72px REST button (v0.7.2)
 	if landscape:
 		atk1_c = bite_c + Vector2(-8.0, -126.0) * ui
 		atk2_c = bite_c + Vector2(-134.0, -114.0) * ui
 		sprint_c = bite_c + Vector2(-132.0, 0.0) * ui
 		eat_c = bite_c + Vector2(-286.0, -92.0) * ui
+		rest_c = eat_c + Vector2(0.0, 104.0) * ui # below EAT, clear gaps
 	else:
 		# Portrait: attacks stacked up the right edge, SPRINT/EAT in a
 		# column to their left (height to spare; keeps clear of the
@@ -150,11 +155,13 @@ static func compute_layout(vp: Vector2) -> Dictionary:
 		atk2_c = bite_c + Vector2(0.0, -236.0) * ui
 		sprint_c = bite_c + Vector2(-120.0, -144.0) * ui
 		eat_c = bite_c + Vector2(-120.0, -256.0) * ui
+		rest_c = eat_c + Vector2(0.0, -104.0) * ui # above EAT column
 	var bite := Rect2(bite_c - Vector2(bite_r, bite_r), Vector2(bite_r, bite_r) * 2.0)
 	var atk1 := Rect2(atk1_c - Vector2(atk_r, atk_r), Vector2(atk_r, atk_r) * 2.0)
 	var atk2 := Rect2(atk2_c - Vector2(atk_r, atk_r), Vector2(atk_r, atk_r) * 2.0)
 	var sprint := Rect2(sprint_c - Vector2(btn_r, btn_r), Vector2(btn_r, btn_r) * 2.0)
 	var eat := Rect2(eat_c - Vector2(btn_r, btn_r), Vector2(btn_r, btn_r) * 2.0)
+	var rest := Rect2(rest_c - Vector2(rest_r, rest_r), Vector2(rest_r, rest_r) * 2.0)
 	var hit_pad := 10.0 # hit circles are visual radius + 10px at every size
 	# --- Joystick, bottom-left thumb zone (~160px base v0.5.2) ---
 	var joy_base_r := 80.0 * ui
@@ -213,12 +220,14 @@ static func compute_layout(vp: Vector2) -> Dictionary:
 		"clock_font": 19 if landscape else 20, "trait_font": 15 if landscape else 15,
 		"mm_center": mm_c, "mm_radius": mm_r,
 		"btn_eat": eat, "btn_sprint": sprint, "btn_bite": bite, "btn_play": play,
-		"btn_atk1": atk1, "btn_atk2": atk2,
+		"btn_atk1": atk1, "btn_atk2": atk2, "btn_rest": rest,
 		"btn_eat_center": eat_c, "btn_sprint_center": sprint_c, "btn_bite_center": bite_c,
 		"btn_atk1_center": atk1_c, "btn_atk2_center": atk2_c,
+		"btn_rest_center": rest_c, "rest_radius": rest_r,
 		"btn_radius": btn_r, "bite_radius": bite_r, "atk_radius": atk_r, "hit_pad": hit_pad,
 		"hit_eat": eat.grow(hit_pad), "hit_sprint": sprint.grow(hit_pad),
 		"hit_bite": bite.grow(hit_pad), "hit_atk1": atk1.grow(hit_pad),
+		"hit_rest": rest.grow(hit_pad),
 		"hit_atk2": atk2.grow(hit_pad),
 		"joy_hint_center": joy_hint, "joy_hint_radius": joy_base_r,
 		"joy_base_radius": joy_base_r, "joy_knob_radius": 39.0 * ui,
@@ -249,6 +258,7 @@ func _layout(vp: Vector2) -> void:
 	btn_bite = L["btn_bite"]
 	btn_atk1 = L["btn_atk1"]
 	btn_atk2 = L["btn_atk2"]
+	btn_rest = L["btn_rest"]
 	btn_play = L["btn_play"]
 	hit_eat = L["hit_eat"]
 	hit_sprint = L["hit_sprint"]
@@ -296,6 +306,7 @@ func _sync() -> void:
 	orbit_id = -1
 	sprint_held = false
 	eat_held = false
+	rest_held = false
 	bite_held = false
 	attack_held = [false, false, false]
 	for id in touches:
@@ -312,6 +323,8 @@ func _sync() -> void:
 				sprint_held = true
 			"eat":
 				eat_held = true
+			"rest":
+				rest_held = true
 			"bite":
 				bite_held = true
 				attack_held[0] = true
@@ -333,7 +346,8 @@ func _button_at(pos: Vector2) -> String:
 		["atk1", L["btn_atk1_center"], float(L["atk_radius"])],
 		["atk2", L["btn_atk2_center"], float(L["atk_radius"])],
 		["sprint", L["btn_sprint_center"], float(L["btn_radius"])],
-		["eat", L["btn_eat_center"], float(L["btn_radius"])]]
+		["eat", L["btn_eat_center"], float(L["btn_radius"])],
+		["rest", L["btn_rest_center"], float(L["rest_radius"])]]
 	for d in defs:
 		var score: float = pos.distance_to(d[1]) / (float(d[2]) + pad)
 		if score <= 1.0 and score < best_score:
@@ -404,6 +418,9 @@ func _press(id: int, pos: Vector2) -> void:
 		role = "eat"
 		eat_repeat_t = 0.0
 		game.try_eat_drink() # instant on touch-down, not on release
+	elif _button_at(pos) == "rest":
+		role = "rest"
+		game.toggle_rest() # v0.7.2 lie down / rise, instant on touch-down
 	elif _button_at(pos) == "sprint":
 		role = "sprint" # held state; engages this same frame in main
 	elif id == MOUSE_ID:
@@ -621,6 +638,16 @@ func _draw() -> void:
 		HORIZONTAL_ALIGNMENT_LEFT, -1, int(L["clock_font"]), Color(1, 1, 1, 0.92))
 	draw_string(font, L["trait_pos"], String(game.P()["trait"]),
 		HORIZONTAL_ALIGNMENT_LEFT, -1, int(L["trait_font"]), Color(0.85, 0.92, 0.80, 0.85))
+	# v0.7.2 bleed severity / resting indicator under the trait line.
+	if int(game.player_bleed_stacks) > 0:
+		var bp: Vector2 = L["trait_pos"] + Vector2(0, 24)
+		draw_rect(Rect2(bp - Vector2(4, 17), Vector2(196, 24)), Color(0.25, 0.03, 0.03, 0.78))
+		draw_string(font, bp, "🩸 BLEEDING x%d — REST!" % int(game.player_bleed_stacks),
+			HORIZONTAL_ALIGNMENT_LEFT, -1, 16, Color(1.0, 0.55, 0.45))
+	elif bool(game.player_resting):
+		var rp: Vector2 = L["trait_pos"] + Vector2(0, 24)
+		draw_rect(Rect2(rp - Vector2(4, 17), Vector2(150, 24)), Color(0.03, 0.10, 0.16, 0.78))
+		draw_string(font, rp, "💤 RESTING…", HORIZONTAL_ALIGNMENT_LEFT, -1, 16, Color(0.65, 0.85, 1.0))
 	# v0.6.0 damage-direction indicator: red arc segment pointing
 	# toward the attacker, fading over ~0.9s.
 	if float(game.dmg_dir_t) > 0.0:
@@ -654,6 +681,8 @@ func _draw() -> void:
 	var mm_scale := mm_r / 210.0
 	# lake
 	draw_circle(mm_c + Vector2(game.LAKE_C.x, game.LAKE_C.z) * mm_scale, game.LAKE_R * mm_scale, Color(0.25, 0.55, 0.90, 0.8))
+	for b in game.blood_drops: # v0.7.2 blood trail dots
+		draw_circle(mm_c + Vector2(b["pos"].x, b["pos"].z) * mm_scale, 2.2, Color(0.80, 0.15, 0.12, 0.8))
 	for m in game.meats:
 		draw_circle(mm_c + Vector2(m["pos"].x, m["pos"].z) * mm_scale, 4.0, Color(0.85, 0.35, 0.25))
 	for d in game.wild:
@@ -709,6 +738,10 @@ func _draw() -> void:
 		_center_text(c.x, c.y + 23.0 * ui, btn_label,
 			int((24.0 if slot == 0 else 17.0) * ui), label_col, r * 2.0 - 6.0)
 
+	_draw_action_button(L["btn_rest_center"], float(L["rest_radius"]),
+		Color(0.10, 0.24, 0.38, 0.72), Color(0.25, 0.55, 0.85, 0.95),
+		rest_held or bool(game.player_resting),
+		"WAKE" if bool(game.player_resting) else "REST", int(17.0 * ui))
 	# Joystick: ~160px base, big knob (v0.5.2).
 	var joy_base_r: float = L["joy_base_radius"]
 	var joy_knob_r: float = L["joy_knob_radius"]
