@@ -8,9 +8,25 @@ You are a young Parasaurolophus in a misty valley: eat ferns to grow through 4 s
 Utahraptors hunt at dusk. Triceratops herds graze and flee; Compsognathus zigzag away.
 4-minute day/night cycle with dawn gold, dusk orange, and moonlit nights.
 
-Version: v0.3.5
+Version: v0.3.6
 
 ## Changelog
+- v0.3.6 (2026-12-19, Cat landscape screenshot: "The buttons are really
+  small and hard to hit the one needed rework control scheme"): action
+  cluster rework — stacked rectangles replaced by big round semi-
+  transparent thumb buttons: BITE ~104px diameter in the bottom-right
+  corner, SPRINT/EAT ~84px arced above-left/left with >=14px clear gaps
+  between circle edges; circular hit tests (hit circle = visual +10px,
+  nearest centre wins) so mis-taps can't fire a neighbour. Joystick base
+  ~140px with 68px knob. HUD scaled up in landscape: stat bars 329x24
+  (was 270x18) with 16px labels, minimap r58 (was ~43), clock 19px,
+  trait 15px, LOOK pill 204x42 with 52px tap ends; toast moved top-centre
+  between bars and minimap, clear of the cluster. Portrait gets the same
+  cluster + bigger bars/minimap. Multi-touch roles, BITE cooldown pie
+  sweep, pressed states, LOOK pill all kept. Layout assertions extended
+  (cluster gap, minimum thumb sizes, toast clearance) at 915x412 /
+  844x390 / 412x915 / 1280x720; multi-touch sim + controls/orbit/
+  movement checks re-verified zero errors.
 - v0.3.5 (2026-12-19, Cat: look camera "super sensitive" while walking):
   orbit sensitivity roughly halved — horizontal 0.0052 -> 0.0025 rad/px,
   vertical 0.004 -> 0.0019 rad/px (vertical slightly calmer than
@@ -161,12 +177,13 @@ growth is how you outrun raptors.
 - Left thumb: floating joystick (move, camera-relative)
 - Right thumb drag: orbit camera (drag right = look right); LOOK -/+
   pill (title + HUD) tunes sensitivity 0.4x-2.0x, saved between sessions
-- BITE button (attack, 0.65s cooldown), SPRINT (hold), EAT / DRINK
-  (tap, or hold to repeat) — all usable while steering and orbiting;
+- Big round action cluster under the right thumb: BITE (corner, attack,
+  0.65s cooldown), SPRINT (hold, arced above-left), EAT / DRINK (tap or
+  hold to repeat, arced left) — all usable while steering and orbiting;
   releasing one finger never cancels the others
 - Desktop: WASD/arrows + Shift sprint + E eat/drink + Space/F bite +
   mouse drag orbit, simultaneously
-- Landscape recommended (wider view, thumb-reach button column);
+- Landscape recommended (wider view, thumb-reach action cluster);
   portrait fully supported with a dismissible rotate hint
 
 ## Architecture

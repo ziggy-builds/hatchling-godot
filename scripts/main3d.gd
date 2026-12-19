@@ -1,5 +1,5 @@
 extends Node3D
-## HATCHLING — Godot 3D (v0.3.5). Jurassic-valley rebuild of the 2D M1 slice.
+## HATCHLING — Godot 3D (v0.3.6). Jurassic-valley rebuild of the 2D M1 slice.
 ## Same scope: grow through 4 stages, eat/drink, trike herd + compy prey +
 ## raptor hunters, day/night. Para/Trike/Raptor: Quaternius CC0 rigged
 ## models (see CREDITS.md); compy procedural; factory kept as fallback.
@@ -736,7 +736,7 @@ func debug_state() -> Dictionary:
 		"started": started, "player_pos": player_pos, "hp": hp, "hunger": hunger,
 		"thirst": thirst, "growth": growth, "stage": stage_name(),
 		"wild_total": wild.size(), "counts": counts, "ferns": ferns.size(),
-		"day": day, "day_t": day_t, "version": "0.3.5",
+		"day": day, "day_t": day_t, "version": "0.3.6",
 		"hp_max": hp_max(), "hunger_cap": hunger_cap(), "thirst_cap": thirst_cap(),
 		"stamina": stamina, "stamina_pool": stamina_pool(),
 		"bite_cd": bite_cd, "attack_t": attack_t,
@@ -1079,6 +1079,23 @@ func debug_layout_checks() -> Dictionary:
 			for bar in lay["bars"]:
 				inside = inside and screen.encloses(bar)
 				clear = clear and not b.intersects(bar)
+		# v0.3.6 cluster: circles must not crowd each other (>=12px clear
+		# gap between edges) and must meet minimum thumb sizes on phones.
+		var bc: Vector2 = lay["btn_bite_center"]
+		var sc: Vector2 = lay["btn_sprint_center"]
+		var ec: Vector2 = lay["btn_eat_center"]
+		var br: float = lay["bite_radius"]
+		var sr: float = lay["btn_radius"]
+		var gap_min := minf(bc.distance_to(sc) - br - sr,
+			minf(bc.distance_to(ec) - br - sr, sc.distance_to(ec) - sr - sr))
+		var phone := vp.x <= 1000.0 and vp.y <= 1000.0
+		var min_sizes_ok := (not phone) or (br * 2.0 >= 96.0 and sr * 2.0 >= 76.0 \
+			and float(lay["joy_base_radius"]) * 2.0 >= 128.0 and mm_r >= 52.0 \
+			and (lay["bars"][0] as Rect2).size.y >= 24.0)
+		var toast_clear := true
+		for bar in lay["bars"]:
+			toast_clear = toast_clear and not (lay["toast_rect"] as Rect2).intersects(bar)
+		toast_clear = toast_clear and not (lay["toast_rect"] as Rect2).intersects(mm_rect)
 		var cards_ok := true
 		var cards: Array = lay["cards"]
 		for i in cards.size():
@@ -1097,7 +1114,13 @@ func debug_layout_checks() -> Dictionary:
 			"rotate_hint_shown": (lay["rotate_hint"] as Rect2).size.x > 0.0,
 			"look_inside": screen.encloses(lay["look_control"]) and screen.encloses(lay["look_title"]),
 			"look_clear": not (lay["look_control"] as Rect2).intersects(joy_rect)
-				and not (lay["look_control"] as Rect2).intersects(lay["btn_eat"]),
+				and not (lay["look_control"] as Rect2).intersects(lay["btn_eat"])
+				and not (lay["look_control"] as Rect2).intersects(lay["btn_sprint"])
+				and not (lay["look_control"] as Rect2).intersects(lay["btn_bite"]),
+			"cluster_gap_min": gap_min, "cluster_gap_ok": gap_min >= 12.0,
+			"min_sizes_ok": min_sizes_ok, "toast_clear": toast_clear,
+			"bite_diameter": br * 2.0, "btn_diameter": sr * 2.0,
+			"joy_diameter": float(lay["joy_base_radius"]) * 2.0,
 			"btn_bite": lay["btn_bite"], "btn_sprint": lay["btn_sprint"],
 			"btn_eat": lay["btn_eat"], "mm_radius": mm_r,
 			"bar_size": (lay["bars"][0] as Rect2).size,
