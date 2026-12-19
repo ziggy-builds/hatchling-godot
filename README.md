@@ -8,9 +8,20 @@ You are a young Parasaurolophus in a misty valley: eat ferns to grow through 4 s
 Utahraptors hunt at dusk. Triceratops herds graze and flee; Compsognathus zigzag away.
 4-minute day/night cycle with dawn gold, dusk orange, and moonlit nights.
 
-Version: v0.3.4
+Version: v0.3.5
 
 ## Changelog
+- v0.3.5 (2026-12-19, Cat: look camera "super sensitive" while walking):
+  orbit sensitivity roughly halved — horizontal 0.0052 -> 0.0025 rad/px,
+  vertical 0.004 -> 0.0019 rad/px (vertical slightly calmer than
+  horizontal); FPS-style direction kept (drag right = look right, yaw
+  delta negative: 40px drag now -0.100 rad, was -0.208). Sensitivity
+  normalised by viewport short edge (412px reference, clamped) so the
+  same physical thumb travel turns the same angle on any screen;
+  per-event drag delta capped at 60px so touch spikes can't whip the
+  camera; orbit chase damp 22 -> 16 (exp damping cannot overshoot).
+  New LOOK -/+ pill (title top-right, HUD bottom-centre): Cat-tunable
+  0.4x-2.0x in 0.1 steps, persisted in user://settings.cfg.
 - v0.3.4 (2026-12-19, Cat: "Optimize for landscape mode"): responsive
   layout system — all HUD geometry from overlay3d.compute_layout(vp), a
   pure function of viewport size; UI scale follows the short edge so
@@ -148,7 +159,8 @@ growth is how you outrun raptors.
 
 ## Controls (multi-touch: everything at once)
 - Left thumb: floating joystick (move, camera-relative)
-- Right thumb drag: orbit camera (drag right = look right)
+- Right thumb drag: orbit camera (drag right = look right); LOOK -/+
+  pill (title + HUD) tunes sensitivity 0.4x-2.0x, saved between sessions
 - BITE button (attack, 0.65s cooldown), SPRINT (hold), EAT / DRINK
   (tap, or hold to repeat) — all usable while steering and orbiting;
   releasing one finger never cancels the others

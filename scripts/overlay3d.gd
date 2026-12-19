@@ -25,7 +25,7 @@ var game: Node = null
 const Species := preload("res://scripts/species.gd")
 const MOUSE_ID := -100
 const JOY_RADIUS := 70.0
-const VERSION := "v0.3.4"
+const VERSION := "v0.3.5"
 var touches: Dictionary = {} # pointer id -> {role:String, pos:Vector2, origin:Vector2}
 var joy_active := false
 var joy_id := -1
@@ -39,11 +39,14 @@ var eat_repeat_t := 0.0 # hold-to-repeat timer for EAT/DRINK
 var rotate_hint_dismissed := false
 var L: Dictionary = {} # current layout metrics from compute_layout()
 var _layout_vp := Vector2(-1, -1)
+var _layout_started := false # LOOK pill moves title->HUD on start
 var btn_eat := Rect2()
 var btn_sprint := Rect2()
 var btn_bite := Rect2()
 var btn_play := Rect2()
 var hit_eat := Rect2() # hit areas are larger than the visuals
+var look_minus := Rect2() # v0.3.5 LOOK sensitivity -/+ (title + HUD)
+var look_plus := Rect2()
 var hit_sprint := Rect2()
 var hit_bite := Rect2()
 
@@ -111,6 +114,16 @@ static func compute_layout(vp: Vector2) -> Dictionary:
 	var play := Rect2(vp.x * 0.5 - play_w / 2.0,
 		vp.y - margin - play_h - (6.0 if landscape else 0.0), play_w, play_h) \
 		if landscape else Rect2(vp.x * 0.5 - 110.0, vp.y * 0.80, 220.0, 62.0)
+	# --- LOOK sensitivity -/+ (v0.3.5): HUD pill bottom-centre above the
+	# version pill (clear of both thumbs); title pill top-right corner.
+	var look_w := 176.0
+	var look_h := 34.0
+	# Portrait: bottom-centre would hit joystick hint + button column, so
+	# the HUD pill sits under the trait line instead.
+	var look_control := Rect2(vp.x * 0.5 - look_w / 2.0,
+		vp.y - margin - 30.0 - look_h - 8.0, look_w, look_h) if landscape \
+		else Rect2(vp.x * 0.5 - look_w / 2.0, trait_pos.y + 54.0, look_w, look_h)
+	var look_title := Rect2(vp.x - margin - look_w, margin, look_w, look_h)
 	var cards: Array = []
 	if landscape:
 		# 4 across, between tagline and PLAY.
@@ -139,15 +152,17 @@ static func compute_layout(vp: Vector2) -> Dictionary:
 		"joy_zone": Rect2(0, vp.y * 0.35, vp.x * 0.42, vp.y * 0.65),
 		"banner_y": banner_y, "toast_rect": toast, "prompt_y": prompt_y,
 		"version_pill": pill, "rotate_hint": rotate_hint, "cards": cards,
+		"look_control": look_control, "look_title": look_title,
 		"title_font": 50 if landscape else 64,
 		"title_y": 52.0 if landscape else vp.y * 0.30,
 	}
 
 ## Apply layout for the live viewport (cached; recomputed on resize/rotate).
 func _layout(vp: Vector2) -> void:
-	if vp == _layout_vp and not L.is_empty():
+	if vp == _layout_vp and _layout_started == game.started and not L.is_empty():
 		return
 	_layout_vp = vp
+	_layout_started = game.started
 	L = compute_layout(vp)
 	btn_eat = L["btn_eat"]
 	btn_sprint = L["btn_sprint"]
@@ -156,6 +171,9 @@ func _layout(vp: Vector2) -> void:
 	hit_eat = L["hit_eat"]
 	hit_sprint = L["hit_sprint"]
 	hit_bite = L["hit_bite"]
+	var lc: Rect2 = L["look_title"] if not game.started else L["look_control"]
+	look_minus = Rect2(lc.position, Vector2(44, lc.size.y))
+	look_plus = Rect2(lc.position + Vector2(lc.size.x - 44, 0), Vector2(44, lc.size.y))
 
 func _process(delta: float) -> void:
 	_layout(get_viewport_rect().size)
@@ -213,6 +231,12 @@ func _press(id: int, pos: Vector2) -> void:
 			and (L["rotate_hint"] as Rect2).has_point(pos):
 		role = "rotate_hint"
 		rotate_hint_dismissed = true
+	elif look_minus.has_point(pos):
+		role = "look_minus"
+		game.adjust_look_sens(-1)
+	elif look_plus.has_point(pos):
+		role = "look_plus"
+		game.adjust_look_sens(1)
 	elif not game.started:
 		if btn_play.has_point(pos):
 			role = "play"
@@ -304,6 +328,15 @@ func _bar(rect: Rect2, frac: float, color: Color, label: String, font_size: int)
 	draw_string(ThemeDB.fallback_font, rect.position + Vector2(8, rect.size.y - 4), label,
 		HORIZONTAL_ALIGNMENT_LEFT, -1, font_size, Color(1, 1, 1, 0.95))
 
+## LOOK -/+ pill: tap ends to tune orbit sensitivity (persisted in main).
+func _draw_look_control(rect: Rect2) -> void:
+	draw_rect(rect, Color(0.02, 0.06, 0.04, 0.78))
+	draw_rect(rect, Color(1, 1, 1, 0.45), false, 1.5)
+	_center_text(rect.position.x + 22, rect.get_center().y + 8, "−", 24, Color.WHITE, 44)
+	_center_text(rect.get_center().x, rect.get_center().y + 6,
+		"LOOK %.1fx" % game.look_sens, 15, Color(0.92, 0.95, 0.88), rect.size.x - 92.0)
+	_center_text(rect.position.x + rect.size.x - 22, rect.get_center().y + 8, "+", 24, Color.WHITE, 44)
+
 func _draw_rotate_hint() -> void:
 	if rotate_hint_dismissed or bool(L["landscape"]):
 		return
@@ -365,6 +398,7 @@ func _draw() -> void:
 			else Rect2(vp.x * 0.5 - 120.0, vp.y - 51.0, 240.0, 34.0),
 			("HATCHLING  " + VERSION) if landscape else ("HATCHLING Godot 3D  " + VERSION),
 			17 if landscape else 20)
+		_draw_look_control(L["look_title"])
 		_draw_rotate_hint()
 		return
 
@@ -438,4 +472,5 @@ func _draw() -> void:
 		draw_circle(hint, hr, Color(0.04, 0.10, 0.06, 0.26))
 		draw_arc(hint, hr, 0, TAU, 40, Color(1, 1, 1, 0.65), 3.0)
 		draw_circle(hint, hr * 0.38, Color(0.10, 0.28, 0.14, 0.55))
+	_draw_look_control(L["look_control"])
 	_version_pill(L["version_pill"], VERSION, 18)

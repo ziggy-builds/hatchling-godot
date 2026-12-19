@@ -1,5 +1,5 @@
 extends Node3D
-## HATCHLING — Godot 3D (v0.3.4). Jurassic-valley rebuild of the 2D M1 slice.
+## HATCHLING — Godot 3D (v0.3.5). Jurassic-valley rebuild of the 2D M1 slice.
 ## Same scope: grow through 4 stages, eat/drink, trike herd + compy prey +
 ## raptor hunters, day/night. Para/Trike/Raptor: Quaternius CC0 rigged
 ## models (see CREDITS.md); compy procedural; factory kept as fallback.
@@ -58,6 +58,15 @@ var cam_yaw_target := 2.6 # v0.2.4: orbit targets + exp damping = inertia feel
 var cam_pitch_target := 0.42
 var cam_focus_smooth := Vector3.ZERO
 var cam_focus_init := false
+# v0.3.5 look sensitivity (Cat: orbit "super sensitive" while walking).
+# Base halved: 0.0052 -> 0.0025 rad/px horizontal, 0.004 -> 0.0019
+# vertical (slightly calmer than horizontal). look_sens is Cat's own
+# multiplier (LOOK -/+ on title + HUD), persisted in user://settings.cfg.
+const LOOK_BASE_X := 0.0025
+const LOOK_BASE_Y := 0.0019
+const LOOK_SENS_MIN := 0.4
+const LOOK_SENS_MAX := 2.0
+var look_sens := 1.0
 
 # World
 var sun: DirectionalLight3D
@@ -139,6 +148,7 @@ func height_at(x: float, z: float) -> float:
 
 func _ready() -> void:
 	rng.seed = 20261219
+	_load_look_sens()
 	_build_environment()
 	_build_terrain()
 	_build_water()
@@ -577,6 +587,22 @@ static func camera_params(vp: Vector2) -> Dictionary:
 func _camera_params() -> Dictionary:
 	return camera_params(get_viewport().get_visible_rect().size)
 
+## Persisted LOOK sensitivity multiplier (user://settings.cfg).
+func _load_look_sens() -> void:
+	var cfg := ConfigFile.new()
+	if cfg.load("user://settings.cfg") == OK:
+		look_sens = clampf(float(cfg.get_value("controls", "look_sensitivity", 1.0)),
+			LOOK_SENS_MIN, LOOK_SENS_MAX)
+
+func adjust_look_sens(steps: int) -> void:
+	look_sens = clampf(snappedf(look_sens + 0.1 * float(steps), 0.1),
+		LOOK_SENS_MIN, LOOK_SENS_MAX)
+	var cfg := ConfigFile.new()
+	cfg.load("user://settings.cfg") # keep any other settings
+	cfg.set_value("controls", "look_sensitivity", look_sens)
+	cfg.save("user://settings.cfg")
+	_show_toast("Look sensitivity %.1fx" % look_sens)
+
 func orbit_camera(delta_px: Vector2) -> void:
 	# FPS-style look (v0.3.1, Cat: left/right look inverted): drag right
 	# => view turns right => cam_yaw DECREASES. Camera forward is
@@ -584,8 +610,18 @@ func orbit_camera(delta_px: Vector2) -> void:
 	# smaller yaw rotates the view toward camera-right. (The old += sign
 	# orbited the camera body right around the player, which turns the
 	# VIEW left.) Vertical pitch sign unchanged.
-	cam_yaw_target -= delta_px.x * 0.0052
-	cam_pitch_target = clampf(cam_pitch_target + delta_px.y * 0.004, 0.18, 1.15)
+	# v0.3.5 (Cat: "super sensitive" while walking): base sensitivity
+	# roughly halved (0.0052 -> 0.0025 rad/px; vertical 0.004 -> 0.0019),
+	# scaled by Cat's persisted LOOK multiplier and normalised by the
+	# viewport short edge so the same physical thumb travel turns the
+	# same angle on any screen (stretch is disabled, viewport = CSS px;
+	# 412 = reference phone short edge, factor clamped for desktop).
+	# Per-event delta is capped so a touch spike can't whip the camera.
+	var vp := get_viewport().get_visible_rect().size
+	var dpi_scale := clampf(412.0 / maxf(minf(vp.x, vp.y), 1.0), 0.75, 1.25)
+	var d := Vector2(clampf(delta_px.x, -60.0, 60.0), clampf(delta_px.y, -60.0, 60.0))
+	cam_yaw_target -= d.x * LOOK_BASE_X * look_sens * dpi_scale
+	cam_pitch_target = clampf(cam_pitch_target + d.y * LOOK_BASE_Y * look_sens * dpi_scale, 0.18, 1.15)
 
 ## Joystick/keyboard input -> world movement yaw. Model faces -Z at yaw 0,
 ## so facing dir = (-sin yaw, -cos yaw). Camera sits at focus +
@@ -700,10 +736,11 @@ func debug_state() -> Dictionary:
 		"started": started, "player_pos": player_pos, "hp": hp, "hunger": hunger,
 		"thirst": thirst, "growth": growth, "stage": stage_name(),
 		"wild_total": wild.size(), "counts": counts, "ferns": ferns.size(),
-		"day": day, "day_t": day_t, "version": "0.3.4",
+		"day": day, "day_t": day_t, "version": "0.3.5",
 		"hp_max": hp_max(), "hunger_cap": hunger_cap(), "thirst_cap": thirst_cap(),
 		"stamina": stamina, "stamina_pool": stamina_pool(),
 		"bite_cd": bite_cd, "attack_t": attack_t,
+		"look_sens": look_sens,
 		"sprint_held": overlay.sprint_held if overlay != null else false,
 		"joy_vec": overlay.joy_vec if overlay != null else Vector2.ZERO,
 	}
@@ -719,11 +756,20 @@ func debug_checks() -> Dictionary:
 		var y := input_move_yaw(inp)
 		var dir := Vector3(-sin(y), 0, -cos(y))
 		dirs[dir_name] = {"dot_fwd": dir.dot(fwd), "dot_right": dir.dot(right)}
-	# Orbit (FPS-style look): drag right must DECREASE cam_yaw (view turns right)
+	# Orbit (FPS-style look): drag right must DECREASE cam_yaw (view turns right).
+	# v0.3.5: 40px at sens 1.0, reference short edge -> -40*0.0025 = -0.100
+	# (was -0.208 at the old 0.0052). Pin sens so a persisted user value
+	# can't skew the assertion; restore after.
+	var sens_before := look_sens
+	look_sens = 1.0
+	var size_before := get_tree().root.size
+	get_tree().root.size = Vector2i(915, 412) # short edge 412 => dpi_scale 1.0
 	var yaw_before := cam_yaw_target
 	orbit_camera(Vector2(40, 0))
 	var orbit_delta := cam_yaw_target - yaw_before
 	cam_yaw_target = yaw_before
+	get_tree().root.size = size_before
+	look_sens = sens_before
 	# Tree grounding: trunk bottom vs analytic terrain height at same XZ.
 	# Expect about -0.35 (sunk); anything > 0 is floating.
 	var worst := -1e9
@@ -735,6 +781,7 @@ func debug_checks() -> Dictionary:
 			floating += 1
 	var spawn_h := height_at(24.0, 30.0)
 	return {"controls": dirs, "orbit_drag_right_yaw_delta": orbit_delta,
+		"look_sens": look_sens, "look_base_x": LOOK_BASE_X, "look_base_y": LOOK_BASE_Y,
 		"terrain_aabb": str(terrain_mi.custom_aabb) if terrain_mi != null else "none",
 		"terrain_cull_disabled": terrain_mi != null and terrain_mi.material_override.cull_mode == BaseMaterial3D.CULL_DISABLED,
 		"spawn_pos": Vector3(24, spawn_h, 30), "spawn_height": spawn_h,
@@ -914,6 +961,8 @@ func debug_multitouch_checks() -> Dictionary:
 	bite_cd = 0.0
 	attack_t = 0.0
 	eat_cd = 0.0
+	var sens_save := look_sens
+	look_sens = 1.0 # pin: orbit delta assertions assume default sensitivity
 	var r := {}
 	# 1) Left thumb: joystick, drag to full up.
 	var joy_home := Vector2(90, vp.y - 140)
@@ -960,7 +1009,7 @@ func debug_multitouch_checks() -> Dictionary:
 		"orbit": overlay.orbit_id == 3}
 	yaw0 = cam_yaw_target
 	_synth_drag(3, orbit_home + Vector2(80, 0), Vector2(40, 0))
-	r["orbit_still_drags"] = absf((cam_yaw_target - yaw0) + 0.208) < 0.001
+	r["orbit_still_drags"] = absf((cam_yaw_target - yaw0) + 0.100) < 0.001 # v0.3.5: 40px*0.0025
 	_synth_touch(1, joy_home + Vector2(0, -70), false)
 	r["after_joy_release"] = {"joy": overlay.joy_active, "joy_vec": overlay.joy_vec,
 		"orbit": overlay.orbit_id == 3}
@@ -988,6 +1037,7 @@ func debug_multitouch_checks() -> Dictionary:
 	bite_cd = 0.0
 	attack_t = 0.0
 	eat_cd = 0.0
+	look_sens = sens_save
 	for i in wild.size():
 		wild[i]["hp"] = wild_save[i][0]
 		wild[i]["vel"] = wild_save[i][1]
@@ -1045,6 +1095,9 @@ func debug_layout_checks() -> Dictionary:
 			"toast_inside": screen.encloses(lay["toast_rect"]),
 			"cards_ok": cards_ok, "play_inside": screen.encloses(lay["btn_play"]),
 			"rotate_hint_shown": (lay["rotate_hint"] as Rect2).size.x > 0.0,
+			"look_inside": screen.encloses(lay["look_control"]) and screen.encloses(lay["look_title"]),
+			"look_clear": not (lay["look_control"] as Rect2).intersects(joy_rect)
+				and not (lay["look_control"] as Rect2).intersects(lay["btn_eat"]),
 			"btn_bite": lay["btn_bite"], "btn_sprint": lay["btn_sprint"],
 			"btn_eat": lay["btn_eat"], "mm_radius": mm_r,
 			"bar_size": (lay["bars"][0] as Rect2).size,
@@ -1589,9 +1642,12 @@ func _update_camera(delta: float) -> void:
 	if delta > 0.0:
 		cam_dist = lerpf(cam_dist, dist_target, damp_k(2.0, delta))
 		# Orbit inertia: actual yaw/pitch chase targets with exp damping
-		# v0.3.3: orbit chase 14 -> 22 (less perceived lag, inertia kept)
-		cam_yaw = lerp_angle(cam_yaw, cam_yaw_target, damp_k(22.0, delta))
-		cam_pitch = lerpf(cam_pitch, cam_pitch_target, damp_k(22.0, delta))
+		# v0.3.3: orbit chase 14 -> 22 (less perceived lag, inertia kept).
+		# v0.3.5: 22 -> 16 with the halved sensitivity — calmer settle, no
+		# whip. Exp damping approaches the target monotonically, so it
+		# cannot overshoot regardless of drag speed.
+		cam_yaw = lerp_angle(cam_yaw, cam_yaw_target, damp_k(16.0, delta))
+		cam_pitch = lerpf(cam_pitch, cam_pitch_target, damp_k(16.0, delta))
 	else:
 		cam_dist = dist_target
 		cam_yaw = cam_yaw_target
