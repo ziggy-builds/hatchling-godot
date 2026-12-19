@@ -66,7 +66,7 @@ static func build(species: String, tint_variation: bool = false) -> Dictionary:
 		elif n is MeshInstance3D:
 			var mi := n as MeshInstance3D
 			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
-			_tint(mi, species, tint_variation)
+			_surface(mi, species, tint_variation)
 			meshes.append(mi)
 	var clips := {}
 	if ap != null:
@@ -94,40 +94,218 @@ static func build(species: String, tint_variation: bool = false) -> Dictionary:
 		"blend_speed": 0.0, "meshes": meshes, "flash_t": 0.0,
 	}
 
-## Species base tint (v0.3.7): pack materials read pale blue-grey under
-## sky ambient — Cat's screenshot player especially. Multiply albedo
-## toward each species' identity colour; wild individuals then get
-## per-individual variation on top. Player gets base tint only.
-const BASE_TINT := {
-	"para": Color(0.66, 0.82, 0.56),   # olive-green, kills blue-grey
-	"trike": Color(0.80, 0.76, 0.68),  # stone (v0.4.2 desaturated)
-	"raptor": Color(0.60, 0.57, 0.52), # grey-brown (v0.4.2: was solid red at dusk)
-	"compy": Color(0.82, 0.95, 0.72),  # olive over Polyfork tan palette
+## --- v0.7.5 surfacing (Cat, lead surfacing artist) ---
+## Dino GLBs ship NO UVs, so skin detail is triplanar in BODY space:
+## position relative to the model origin, projected on the facing
+## basis, normalised by growth scale. Pattern sticks to the animal,
+## never swims with world movement, and needs no re-export — rigs and
+## clips are untouched, only surface materials are replaced.
+## Scale textures are Blender-generated (~/workspace/blender/scripts/
+## build_scales.py): overlapping shield scales, albedo detail RGB +
+## height in alpha (derivative bump), roughness map. Large variant
+## (6x6/tile) Para/Trike, small (12x12) Raptor/Compy, 256px + mips.
+const SCALE_TEX := {
+	"large_albedo": preload("res://assets/textures/scales_large_albedo.png"),
+	"large_rough": preload("res://assets/textures/scales_large_rough.png"),
+	"small_albedo": preload("res://assets/textures/scales_small_albedo.png"),
+	"small_rough": preload("res://assets/textures/scales_small_rough.png"),
+}
+const SKIN_SHADER := """
+shader_type spatial;
+render_mode diffuse_burley, specular_schlick_ggx;
+uniform sampler2D scale_albedo : filter_linear_mipmap, repeat_enable;
+uniform sampler2D scale_rough : filter_linear_mipmap, repeat_enable;
+uniform vec4 base_color = vec4(0.4, 0.45, 0.3, 1.0);
+uniform vec4 dorsal_color = vec4(0.25, 0.32, 0.18, 1.0);
+uniform vec4 belly_color = vec4(0.85, 0.84, 0.68, 1.0);
+uniform vec4 accent_color = vec4(0.65, 0.35, 0.15, 1.0);
+uniform int pattern = 0; // 0 none, 1 flank stripes, 2 frill rings, 3 dorsal+tail bands, 4 spots
+uniform float pattern_strength = 1.0;
+uniform float body_len = 4.0;
+uniform float body_h = 2.0;
+uniform float vertex_scale = 45.0; // skeleton-space unit -> adult metres
+uniform int axis_mode = 0; // 0 Quaternius (x side, y along, z up), 1 compy (x side, y up, z along)
+uniform float scale_freq = 2.2; // texture tiles per body metre
+uniform float detail_strength = 0.45;
+uniform float bump_strength = 0.8;
+uniform float rough_base = 1.0;
+uniform float use_vcolor = 0.0;
+uniform float flash = 0.0;
+varying vec3 bpos;    // body space: x side, y up (m above origin), z along (head +)
+varying vec3 bnormal;
+varying vec4 vcolor;
+float hash12(vec2 p) {
+	vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+	p3 += dot(p3, p3.yzx + 33.33);
+	return fract((p3.x + p3.y) * p3.z);
+}
+float vnoise(vec2 p) {
+	vec2 i = floor(p); vec2 f = fract(p);
+	vec2 u = f * f * (3.0 - 2.0 * f);
+	return mix(mix(hash12(i), hash12(i + vec2(1, 0)), u.x),
+		mix(hash12(i + vec2(0, 1)), hash12(i + vec2(1, 1)), u.x), u.y);
+}
+void vertex() {
+	// VERTEX/NORMAL here are post-skinning, in skeleton space (tiny
+	// units for the Quaternius pack). Remap axes to body space and
+	// scale to adult metres; growth scaling is on the root node, so
+	// pattern size tracks body size automatically.
+	if (axis_mode == 0) {
+		bpos = vec3(VERTEX.x, VERTEX.z, VERTEX.y) * vertex_scale;
+		bnormal = normalize(vec3(NORMAL.x, NORMAL.z, NORMAL.y));
+	} else {
+		bpos = vec3(VERTEX.x, VERTEX.y, VERTEX.z) * vertex_scale;
+		bnormal = normalize(NORMAL);
+	}
+	vcolor = COLOR;
+}
+vec4 tri_sample(sampler2D tex, vec3 p, vec3 blend) {
+	return texture(tex, p.zy) * blend.x
+		+ texture(tex, p.xz) * blend.y
+		+ texture(tex, p.xy) * blend.z;
+}
+void fragment() {
+	vec3 blend = pow(abs(bnormal), vec3(4.0));
+	blend /= max(blend.x + blend.y + blend.z, 0.0001);
+	vec3 tp = bpos * scale_freq;
+	vec4 detail = tri_sample(scale_albedo, tp, blend);
+	float rough = tri_sample(scale_rough, tp, blend).r;
+	float up_n = clamp(bpos.y / body_h, 0.0, 1.0);
+	float along_n = bpos.z / body_len; // head +, tail -
+	// Countershading: dorsal dark on up-facing/high, belly pale low/down.
+	float dorsal_m = smoothstep(0.45, 0.95, up_n) * smoothstep(-0.25, 0.45, bnormal.y);
+	float belly_m = smoothstep(0.42, 0.08, up_n) * smoothstep(0.35, -0.35, bnormal.y);
+	vec3 col = base_color.rgb;
+	if (use_vcolor > 0.5) { col *= vcolor.rgb * 1.35; }
+	col = mix(col, dorsal_color.rgb, dorsal_m * 0.85);
+	col = mix(col, belly_color.rgb, belly_m * 0.9);
+	float flank_m = smoothstep(0.35, 0.75, abs(bnormal.x))
+		* smoothstep(0.08, 0.3, up_n) * smoothstep(0.95, 0.6, up_n);
+	if (pattern == 1) { // Para: flank stripes sweeping toward the tail
+		float s = sin(along_n * 26.0 + up_n * 5.0 + vnoise(bpos.zy * 1.5) * 2.0);
+		float stripe = smoothstep(0.15, 0.75, s) * flank_m;
+		col = mix(col, dorsal_color.rgb * 0.82, stripe * 0.55 * pattern_strength);
+		float crest_line = smoothstep(0.86, 1.0, up_n) * smoothstep(0.0, 0.25, along_n);
+		col = mix(col, accent_color.rgb, crest_line * 0.35 * pattern_strength);
+	} else if (pattern == 2) { // Trike: frill rings + rust blotches
+		float head_m = smoothstep(0.16, 0.30, along_n) * smoothstep(0.25, 0.5, up_n);
+		float ring_d = length(vec2(bpos.x, bpos.y - body_h * 0.62));
+		float rings = smoothstep(0.1, 0.8, sin(ring_d * 24.0)) * head_m;
+		col = mix(col, accent_color.rgb, rings * 0.32 * pattern_strength);
+		float blotch = smoothstep(0.58, 0.78, vnoise(bpos.zy * 2.2 + 4.0)) * flank_m;
+		col = mix(col, accent_color.rgb * 0.85, blotch * 0.18 * pattern_strength);
+	} else if (pattern == 3) { // Raptor: dorsal stripe + tail banding
+		float stripe = smoothstep(0.30, 0.08, abs(bpos.x) / body_len)
+			* smoothstep(0.55, 0.9, up_n) * smoothstep(-0.1, 0.4, bnormal.y);
+		col = mix(col, dorsal_color.rgb, stripe * 0.8 * pattern_strength);
+		float tail_m = smoothstep(-0.16, -0.30, along_n);
+		float bands = smoothstep(0.0, 0.7, sin(along_n * 55.0)) * tail_m;
+		col = mix(col, dorsal_color.rgb, bands * 0.6 * pattern_strength);
+		float flank_line = smoothstep(0.10, 0.02, abs(up_n - 0.52)) * flank_m;
+		col = mix(col, accent_color.rgb, flank_line * 0.45 * pattern_strength);
+	} else if (pattern == 4) { // Compy: dappled spots
+		float spots = smoothstep(0.60, 0.74, vnoise(vec2(along_n * 14.0, up_n * 7.0) + bpos.x * 3.0));
+		col = mix(col, accent_color.rgb, spots * (flank_m + dorsal_m * 0.6) * 0.55 * pattern_strength);
+	}
+	// Macro mottling so large flanks never read flat.
+	col *= 0.92 + vnoise(bpos.zy * 1.1 + bpos.x) * 0.16;
+	// Scale detail multiply (encoded around 0.8..1.06, stored /1.12).
+	vec3 detail_mul = mix(vec3(1.0), detail.rgb * 1.12, detail_strength);
+	ALBEDO = col * detail_mul;
+	ROUGHNESS = clamp(rough * rough_base + belly_m * 0.12, 0.3, 1.0);
+	SPECULAR = 0.38;
+	// Derivative bump from scale height (alpha): relief without tangents.
+	float hgt = detail.a;
+	vec3 dpx = dFdx(VERTEX); vec3 dpy = dFdy(VERTEX);
+	float dhx = dFdx(hgt); float dhy = dFdy(hgt);
+	vec3 r1 = cross(dpy, NORMAL); vec3 r2 = cross(NORMAL, dpx);
+	float det = dot(dpx, r1);
+	vec3 grad = sign(det) * (dhx * r1 + dhy * r2);
+	NORMAL = normalize(abs(det) * NORMAL - bump_strength * grad);
+	EMISSION = vec3(0.85, 0.25, 0.12) * flash;
+}
+"""
+
+## Per-species surfacing: body metrics (adult metres, species.gd),
+## basis_ref = mesh node scale x BASE_SCALE, scale variant/frequency,
+## and per-material-name palettes (material names from the GLBs).
+## Colours are sRGB hex; converted to linear when set as uniforms.
+const SURFACE := {
+	"para": {"len": 4.6, "h": 2.6, "basis": 45.0, "variant": "large",
+		"freq": 1.7, "bump": 0.18, "pattern": 1,
+		"mats": {
+			"Green": {"base": "7d9b57", "dorsal": "55703a", "belly": "e3e4bc", "accent": "d98236", "str": 1.0},
+			"LightYellow": {"base": "a4bf78", "dorsal": "55703a", "belly": "e8e9c6", "accent": "d98236", "str": 0.7},
+			"LightGreen": {"base": "c2d198", "dorsal": "87a75c", "belly": "eef0d0", "accent": "d98236", "str": 0.45},
+			"Red": {"base": "d98236", "dorsal": "b06a28", "belly": "eda964", "accent": "8a4a1d", "str": 0.0, "rough": 0.8, "pattern": 0},
+		}},
+	"trike": {"len": 4.8, "h": 1.9, "basis": 60.0, "variant": "large",
+		"freq": 1.6, "bump": 0.2, "pattern": 2,
+		"mats": {
+			"Purple": {"base": "9a8266", "dorsal": "74604a", "belly": "dcc9a4", "accent": "a05a40", "str": 1.0},
+			"LightBrown": {"base": "b39d74", "dorsal": "8a7554", "belly": "e6d6b4", "accent": "a05a40", "str": 0.7},
+			"Brown": {"base": "f0e4c8", "dorsal": "d3bf9a", "belly": "f7efdc", "accent": "a05a40", "str": 0.0, "rough": 0.7, "pattern": 0},
+		}},
+	"raptor": {"len": 3.4, "h": 1.7, "basis": 31.0, "variant": "small",
+		"freq": 2.4, "bump": 0.16, "pattern": 3,
+		"mats": {
+			"Brown": {"base": "8a6f52", "dorsal": "54402c", "belly": "e6d6b4", "accent": "b35f38", "str": 1.0},
+			"LightBrown": {"base": "a8895f", "dorsal": "6b543a", "belly": "ecdcba", "accent": "b35f38", "str": 0.7},
+			"Black": {"base": "3a302a", "dorsal": "2a211d", "belly": "5c4c42", "accent": "b35f38", "str": 0.0, "rough": 0.65, "pattern": 0},
+		}},
+	"compy": {"len": 1.9, "h": 0.95, "basis": 1.44, "variant": "small",
+		"freq": 2.9, "bump": 0.14, "pattern": 4,
+		"mats": {
+			"_default": {"base": "cdd6ae", "dorsal": "74854e", "belly": "f0ead0", "accent": "5c6b3a", "str": 1.0, "vcolor": 1.0},
+		}},
 }
 
-static func _tint(mi: MeshInstance3D, species: String, variation: bool) -> void:
+static var _skin_shader: Shader = null
+
+static func _hex(h: String, bright: float, warm: float) -> Color:
+	var c := Color.html(h).srgb_to_linear()
+	return Color(clampf(c.r * bright + warm, 0.0, 1.0),
+		clampf(c.g * bright, 0.0, 1.0),
+		clampf(c.b * bright - warm * 0.6, 0.0, 1.0))
+
+static func _surface(mi: MeshInstance3D, species: String, variation: bool) -> void:
 	if _rng.seed == 0:
 		_rng.seed = 20261219
-	var warm := _rng.randf_range(-0.03, 0.04) if variation else 0.0
+	if _skin_shader == null:
+		_skin_shader = Shader.new()
+		_skin_shader.code = SKIN_SHADER
+	var warm := _rng.randf_range(-0.015, 0.02) if variation else 0.0
 	var bright := _rng.randf_range(0.88, 1.10) if variation else 1.0
-	var base: Color = BASE_TINT.get(species, Color(1, 1, 1))
+	var cfg: Dictionary = SURFACE.get(species, {})
+	if cfg.is_empty():
+		return
 	for i in mi.mesh.get_surface_count():
-		var m := mi.get_surface_override_material(i)
-		if m == null:
-			m = mi.mesh.surface_get_material(i)
-		if m is StandardMaterial3D:
-			var dup := (m as StandardMaterial3D).duplicate() as StandardMaterial3D
-			var c := dup.albedo_color
-			# Keep near-white/pale markings (belly, crest) from going
-			# muddy: tint strength scales down as albedo gets brighter.
-			var lum := (c.r + c.g + c.b) / 3.0
-			var t := base.lerp(Color(1, 1, 1), clampf((lum - 0.55) * 1.2, 0.0, 0.65))
-			dup.albedo_color = Color(
-				clampf((c.r * t.r + warm) * bright, 0.0, 1.0),
-				clampf(c.g * t.g * bright, 0.0, 1.0),
-				clampf((c.b * t.b - warm * 0.6) * bright, 0.0, 1.0), c.a)
-			dup.roughness = maxf(dup.roughness, 0.75)
-			mi.set_surface_override_material(i, dup)
+		var src := mi.mesh.surface_get_material(i)
+		var mat_name := src.resource_name if src != null else ""
+		var mats: Dictionary = cfg["mats"]
+		var pal: Dictionary = mats.get(mat_name, mats.get("_default", {}))
+		if pal.is_empty():
+			continue
+		var m := ShaderMaterial.new()
+		m.shader = _skin_shader
+		m.set_shader_parameter("scale_albedo", SCALE_TEX[cfg["variant"] + "_albedo"])
+		m.set_shader_parameter("scale_rough", SCALE_TEX[cfg["variant"] + "_rough"])
+		m.set_shader_parameter("base_color", _hex(pal["base"], bright, warm))
+		m.set_shader_parameter("dorsal_color", _hex(pal["dorsal"], bright, warm))
+		m.set_shader_parameter("belly_color", _hex(pal["belly"], bright, warm))
+		m.set_shader_parameter("accent_color", _hex(pal["accent"], bright, warm))
+		m.set_shader_parameter("pattern", int(pal.get("pattern", cfg["pattern"])))
+		m.set_shader_parameter("pattern_strength", float(pal.get("str", 1.0)))
+		m.set_shader_parameter("body_len", float(cfg["len"]))
+		m.set_shader_parameter("body_h", float(cfg["h"]))
+		m.set_shader_parameter("vertex_scale", float(cfg["basis"]))
+		m.set_shader_parameter("axis_mode", 1 if species == "compy" else 0)
+		m.set_shader_parameter("scale_freq", float(cfg["freq"]))
+		m.set_shader_parameter("bump_strength", float(cfg["bump"]))
+		m.set_shader_parameter("rough_base", float(pal.get("rough", 1.0)))
+		m.set_shader_parameter("use_vcolor", float(pal.get("vcolor", 0.0)))
+		m.set_shader_parameter("flash", 0.0)
+		mi.set_surface_override_material(i, m)
 
 ## Drive animation from locomotion state (v0.6.0 blend pass).
 ## BlendSpace-style weights idle/walk/run from smoothed speed; the
@@ -200,7 +378,9 @@ static func set_flash(parts: Dictionary, on: bool) -> void:
 			continue
 		for i in mesh_i.mesh.get_surface_count():
 			var m := mesh_i.get_surface_override_material(i)
-			if m is StandardMaterial3D:
+			if m is ShaderMaterial:
+				(m as ShaderMaterial).set_shader_parameter("flash", 0.85 if on else 0.0)
+			elif m is StandardMaterial3D:
 				var sm := m as StandardMaterial3D
 				sm.emission_enabled = on
 				if on:

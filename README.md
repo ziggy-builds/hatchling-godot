@@ -11,9 +11,28 @@ watch the tree line — wild raptors hunt at dusk, trike herds defend their own,
 compys zigzag away, and your own kind (herd/flock/pack) stays close.
 4-minute day/night cycle with dawn gold, dusk orange, and moonlit nights.
 
-Version: v0.7.4
+Version: v0.7.5
 
 ## Changelog
+- v0.7.5 (2026-12-19, Cat as lead surfacing artist: Blender + GitHub
+  skin/texture/colour upgrade): dinosaur surfacing pass. Scale
+  textures generated procedurally in Blender Python
+  (~/workspace/blender/scripts/build_scales.py): overlapping shield
+  scales, large variant (6x6/tile) Para/Trike + small (12x12)
+  Raptor/Compy, 256px albedo-detail/height + roughness, mipmapped
+  (normal maps also generated, kept with Blender assets). Dino GLBs
+  have no UVs, so a custom spatial shader (scripts/dino_model.gd)
+  applies detail triplanar in body space from post-skinning VERTEX —
+  rigs/clips untouched, pattern sticks to the animal at any growth
+  stage. Species palettes/patterns: Para olive countershading +
+  flank stripes + burnt-orange crest; Trike stone-brown + frill
+  rings/rust blotches + ivory horns; Raptor warm brown + dark dorsal
+  stripe + tail banding + flank line; Compy vertex colours + dappled
+  spots. Macro mottling, derivative bump relief, roughness variation,
+  metallic sheen removed (pack materials were metallic 0.4),
+  per-individual tint variation and hit-flash preserved.
+  debug_surfacing_checks. Before/after lineup renders verified under
+  Xvfb/llvmpipe (devtests/shots/hatch75-surfacing-*.png).
 - v0.7.4 (2026-12-19, Cat picked "Blender trees/rocks full set"):
   ALL 300 valley trees are Blender GLB variants (7: broadleaf 88,
   emergent 59, buttress 35, conifer 53, palm 34, dead snag 13,

@@ -1,5 +1,12 @@
 extends Node3D
-## HATCHLING — Godot 3D (v0.7.4).
+## HATCHLING — Godot 3D (v0.7.5).
+## v0.7.5 (Cat, lead surfacing artist: Blender + GitHub skin upgrade):
+## dinosaur surfacing — Blender-generated reptile scale textures
+## (assets/textures/scales_*, 256px) applied triplanar in body space
+## (GLBs have no UVs; rigs/clips untouched), species palettes +
+## patterns (Para flank stripes/crest, Trike frill rings, Raptor
+## dorsal stripe/tail bands, Compy spots), countershading, derivative
+## bump, metallic sheen removed. debug_surfacing_checks.
 ## v0.7.4 (Cat picked "Blender trees/rocks full set"): ALL 300
 ## valley trees are Blender GLB variants (7: broadleaf/emergent/
 ## buttress/conifer/palm/snag/sapling, habitat-distributed —
@@ -2285,7 +2292,7 @@ func debug_state() -> Dictionary:
 		"started": started, "player_pos": player_pos, "hp": hp, "hunger": hunger,
 		"thirst": thirst, "growth": growth, "stage": stage_name(),
 		"wild_total": wild.size(), "counts": counts, "ferns": ferns.size(),
-		"day": day, "day_t": day_t, "version": "0.7.4",
+		"day": day, "day_t": day_t, "version": "0.7.5",
 		"player_species": player_species, "selected_species": selected_species,
 		"diet": P()["diet"], "meats": meats.size(),
 		"hp_max": hp_max(), "hunger_cap": hunger_cap(), "thirst_cap": thirst_cap(),
@@ -5084,3 +5091,52 @@ func debug_blender_checks() -> Dictionary:
 		"env_tris_estimate": env_tris,
 		"critter_skeleton": skeleton_found, "critter_clips": clips,
 		"critter_played": played, "version": debug_state()["version"]}
+
+
+## Verification v0.7.5: surfacing — every species model carries the
+## skin ShaderMaterial on all surfaces with scale textures + pattern
+## uniforms, clips intact, hit-flash uniform toggles. Models kept
+## alive (freeing GLB instances trips dummy-renderer errors).
+var _surfacing_probe: Array = []
+func debug_surfacing_checks() -> Dictionary:
+	var per_species := {}
+	var all_ok := true
+	for sp in ["para", "trike", "raptor", "compy"]:
+		var parts := DinoModel.build(sp, true)
+		_surfacing_probe.append(parts)
+		var surfaces := 0
+		var shader_surfaces := 0
+		var tex_ok := true
+		var patterns: Array = []
+		for mi in parts.get("meshes", []):
+			var mesh_i := mi as MeshInstance3D
+			for i in mesh_i.mesh.get_surface_count():
+				surfaces += 1
+				var m := mesh_i.get_surface_override_material(i)
+				if m is ShaderMaterial:
+					shader_surfaces += 1
+					var sm := m as ShaderMaterial
+					var alb = sm.get_shader_parameter("scale_albedo")
+					var rgh = sm.get_shader_parameter("scale_rough")
+					if alb == null or rgh == null:
+						tex_ok = false
+					elif (alb as Texture2D).get_width() > 512:
+						tex_ok = false
+					patterns.append(int(sm.get_shader_parameter("pattern")))
+		DinoModel.set_flash(parts, true)
+		var flash_on := 0.0
+		var first_mesh: MeshInstance3D = parts["meshes"][0]
+		var fm := first_mesh.get_surface_override_material(0) as ShaderMaterial
+		if fm != null:
+			flash_on = float(fm.get_shader_parameter("flash"))
+		DinoModel.set_flash(parts, false)
+		var clips: Dictionary = parts["clips"]
+		var ok: bool = surfaces > 0 and shader_surfaces == surfaces and tex_ok \
+			and clips.has("idle") and clips.has("walk") and clips.has("run") \
+			and flash_on > 0.0 and float(fm.get_shader_parameter("flash")) == 0.0
+		all_ok = all_ok and ok
+		per_species[sp] = {"surfaces": surfaces, "shader_surfaces": shader_surfaces,
+			"tex_ok": tex_ok, "patterns": patterns, "clips": clips.keys(),
+			"flash_on": flash_on, "ok": ok}
+	return {"sane": all_ok, "per_species": per_species,
+		"version": debug_state()["version"]}

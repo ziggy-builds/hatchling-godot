@@ -140,6 +140,25 @@ original work built with Blender 4.5.2 LTS (free/open-source,
 blender.org) via Python scripting; no third-party models, textures
 or code. Build script: ~/workspace/blender/scripts/build_assets.py.
 
+## Dinosaur surfacing (v0.7.5)
+
+Scale textures (assets/textures/scales_*.png) and the skin shader in
+scripts/dino_model.gd are original work: textures generated
+procedurally in Blender Python (~/workspace/blender/scripts/
+build_scales.py), shader written for this project. GitHub/web
+candidates evaluated: mFieldHouses/GodotCompositeMaterial
+(procedural material builder, self-described unfinished),
+gothicpixie/godot-hex-detiling (MIT; stochastic hex-tiling triplanar
+shader but built around a ~85MiB texture atlas — far over phone-web
+budget), pixelfx overlapping-reptile-scales GLSL (MIT; shader-only,
+no Godot material integration), Poly Haven / ambientCG CC0 photo
+textures (license-clean, but photographic detail clashes with the
+low-poly art family and the dino GLBs have no UVs to receive them).
+Adopted: none. The shipped approach follows the standard triplanar
+detail pattern those projects use, in body space, implemented
+originally. Quaternius (CC0) and Polyfork (CC BY 4.0) model credits
+above unchanged; models unmodified, surfacing applied at runtime.
+
 ## Everything else
 
 World, terrain, vegetation, code and audio-free systems are original
