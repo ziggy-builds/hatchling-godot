@@ -48,7 +48,7 @@ extends Control
 var game: Node = null
 const Species := preload("res://scripts/species.gd")
 const MOUSE_ID := -100
-const VERSION := "v0.6.2"
+const VERSION := "v0.7.0"
 var touches: Dictionary = {} # pointer id -> {role:String, pos:Vector2, origin:Vector2}
 var joy_active := false
 var joy_id := -1
@@ -60,6 +60,8 @@ var eat_held := false
 var bite_held := false
 var attack_held := [false, false, false] # v0.5.1 per-attack held state
 var eat_repeat_t := 0.0 # hold-to-repeat timer for EAT/DRINK
+var disp_fracs := [1.0, 1.0, 1.0, 1.0, 0.0] # v0.7.0 smoothed bar fills (ghost trail)
+var hud_time := 0.0 # v0.7.0 low-HP pulse clock
 var rotate_hint_dismissed := false
 var L: Dictionary = {} # current layout metrics from compute_layout()
 var _layout_vp := Vector2(-1, -1)
@@ -242,6 +244,16 @@ func _layout(vp: Vector2) -> void:
 
 func _process(delta: float) -> void:
 	_layout(get_viewport_rect().size)
+	hud_time += delta
+	# v0.7.0 bar smoothing: displayed fill eases toward the true value
+	# (damage shows as a pale ghost draining behind the red fill).
+	if game != null and game.started:
+		var targets := [game.hp / game.hp_max(), game.hunger / game.hunger_cap(),
+			game.thirst / game.thirst_cap(), game.stamina / game.stamina_pool(),
+			game.growth_frac()]
+		for i in 5:
+			var k := 1.0 - exp(-6.0 * delta) if targets[i] < disp_fracs[i] else 1.0 - exp(-14.0 * delta)
+			disp_fracs[i] = lerpf(float(disp_fracs[i]), clampf(float(targets[i]), 0.0, 1.0), k)
 	# EAT/DRINK hold-to-repeat: first bite is instant on press; holding
 	# repeats after 0.45s, then every 0.35s (main's eat cooldown also gates).
 	if eat_held and game != null and game.started:
@@ -427,10 +439,13 @@ func _version_pill(rect: Rect2, text: String, font_size: int) -> void:
 	_center_text(rect.get_center().x, rect.get_center().y + font_size * 0.36,
 		text, font_size, Color(1.0, 0.88, 0.45), rect.size.x - 8.0)
 
-func _bar(rect: Rect2, frac: float, color: Color, label: String, font_size: int) -> void:
+func _bar(rect: Rect2, frac: float, color: Color, label: String, font_size: int, ghost: float = -1.0) -> void:
 	draw_rect(rect, Color(0, 0, 0, 0.45))
 	var f := clampf(frac, 0.0, 1.0)
+	if ghost > f: # v0.7.0 pale ghost = recently lost amount draining away
+		draw_rect(Rect2(rect.position + Vector2(2, 2), Vector2((rect.size.x - 4) * clampf(ghost, 0.0, 1.0), rect.size.y - 4)), Color(1, 0.92, 0.80, 0.55))
 	draw_rect(Rect2(rect.position + Vector2(2, 2), Vector2((rect.size.x - 4) * f, rect.size.y - 4)), color)
+	draw_rect(rect, Color(1, 1, 1, 0.28), false, 1.0)
 	draw_string(ThemeDB.fallback_font, rect.position + Vector2(9, rect.size.y - 6), label,
 		HORIZONTAL_ALIGNMENT_LEFT, -1, font_size, Color(1, 1, 1, 0.95))
 
@@ -540,10 +555,14 @@ func _draw() -> void:
 	# Stat bars top-left
 	var bars: Array = L["bars"]
 	var bf: int = L["bar_font"]
-	_bar(bars[0], game.hp / game.hp_max(), Color(0.75, 0.25, 0.22), "HP %d" % int(maxf(0.0, game.hp)), bf)
-	_bar(bars[1], game.hunger / game.hunger_cap(), Color(0.35, 0.72, 0.30), "Food %d" % int(game.hunger), bf)
-	_bar(bars[2], game.thirst / game.thirst_cap(), Color(0.25, 0.55, 0.90), "Water %d" % int(game.thirst), bf)
-	_bar(bars[3], game.stamina / game.stamina_pool(), Color(0.92, 0.75, 0.25), "Stamina", bf)
+	var hp_frac: float = game.hp / game.hp_max()
+	var hp_col := Color(0.75, 0.25, 0.22)
+	if hp_frac < 0.28: # v0.7.0 low-HP pulse
+		hp_col = hp_col.lerp(Color(1.0, 0.45, 0.30), 0.5 + 0.5 * sin(hud_time * 7.0))
+	_bar(bars[0], hp_frac, hp_col, "HP %d" % int(maxf(0.0, game.hp)), bf, float(disp_fracs[0]))
+	_bar(bars[1], game.hunger / game.hunger_cap(), Color(0.35, 0.72, 0.30), "Food %d" % int(game.hunger), bf, float(disp_fracs[1]))
+	_bar(bars[2], game.thirst / game.thirst_cap(), Color(0.25, 0.55, 0.90), "Water %d" % int(game.thirst), bf, float(disp_fracs[2]))
+	_bar(bars[3], game.stamina / game.stamina_pool(), Color(0.92, 0.75, 0.25), "Stamina", bf, float(disp_fracs[3]))
 	_bar(bars[4], game.growth_frac(), Color(0.75, 0.55, 0.95),
 		"%s  ·  growth %d%%" % [game.stage_name(), int(game.growth_frac() * 100.0)], bf)
 	draw_string(font, L["clock_pos"], "Day %d   %s" % [game.day, game.clock_text()],

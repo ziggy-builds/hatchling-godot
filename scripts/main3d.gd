@@ -1,5 +1,10 @@
 extends Node3D
-## HATCHLING — Godot 3D (v0.6.2). Jurassic-valley rebuild of the 2D M1 slice.
+## HATCHLING — Godot 3D (v0.7.0). Jurassic-valley rebuild of the 2D M1 slice.
+## v0.7.0 (Cat: "Use Github to optimize and polish everything we have
+## so far"): no new features — collider spatial grid, shadow/MSAA caps,
+## MultiMesh visibility ranges, far-AI tick staggering, fern-regrow
+## staggering, HUD bar smoothing, stuck-dino recovery. GitHub perf/
+## polish tools evaluated (CREDITS.md); patterns implemented originally.
 ## v0.6.2 (Cat: raptor pounce attaches to larger dino's side until
 ## jump off / bucked off / stamina out; latching drains stamina;
 ## + "Use github"): flank-latch state machine for player+wild raptors,
@@ -151,6 +156,9 @@ var water_mat: ShaderMaterial # v0.4.1 depth-faded shoreline water
 var water_mi: MeshInstance3D # lake mesh, for shore verification
 var tree_debug: Array = [] # {x,z,bottom} trunk bases, for grounding checks
 var colliders: Array = [] # {x,z,r} trunk/rock circles for slide collision
+var collider_grid: Dictionary = {} # v0.7.0 spatial hash: Vector2i cell -> Array
+const COLLIDER_CELL := 16.0
+var fern_regrow_acc := 0.0 # v0.7.0 staggered fern regrowth
 var terrain_mi: MeshInstance3D
 var time_alive := 0.0
 
@@ -372,7 +380,11 @@ func _show_toast(s: String) -> void:
 func _build_environment() -> void:
 	sun = DirectionalLight3D.new()
 	sun.shadow_enabled = true
-	sun.directional_shadow_max_distance = 260.0
+	# v0.7.0: 260m shadow camera wasted texels on the mountain ring;
+	# 150m covers gameplay, 2 splits keep near shadows crisp on phone.
+	sun.directional_shadow_max_distance = 150.0
+	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
+	sun.shadow_bias = 0.06
 	sun.light_energy = 1.25
 	add_child(sun)
 	sky_mat = ProceduralSkyMaterial.new()
@@ -810,7 +822,7 @@ func _scatter_pos(min_r: float, max_r: float, avoid_lake: float) -> Vector3:
 		return Vector3(x, h, z)
 	return Vector3(0, height_at(0, 60), 60)
 
-func _multimesh(mesh: Mesh, material: Material, transforms: Array, colors: Array = []) -> MultiMeshInstance3D:
+func _multimesh(mesh: Mesh, material: Material, transforms: Array, colors: Array = [], vis_end: float = 0.0, shadow_on: bool = true) -> MultiMeshInstance3D:
 	var mm := MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
 	if colors.size() == transforms.size():
@@ -824,7 +836,11 @@ func _multimesh(mesh: Mesh, material: Material, transforms: Array, colors: Array
 	var mmi := MultiMeshInstance3D.new()
 	mmi.multimesh = mm
 	mmi.material_override = material
-	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if shadow_on else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	if vis_end > 0.0: # v0.7.0 distance cull w/ fade margin (no pop)
+		mmi.visibility_range_end = vis_end
+		mmi.visibility_range_end_margin = 18.0
+		mmi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
 	add_child(mmi)
 	return mmi
 
@@ -881,7 +897,7 @@ func _build_vegetation() -> void:
 	canopy_mat.vertex_color_use_as_albedo = true
 	_multimesh(trunk_mesh, trunk_mat, trunk_t)
 	_multimesh(canopy_mesh, canopy_mat, canopy_t, canopy_c)
-	_multimesh(canopy_mesh, canopy_mat, canopy2_t, canopy2_c)
+	_multimesh(canopy_mesh, canopy_mat, canopy2_t, canopy2_c, 0.0, false) # crown shadow off: lower canopy carries it
 	# --- Palms near the lake shore ---
 	var palm_trunk_t: Array = []
 	var palm_top_t: Array = []
@@ -905,7 +921,7 @@ func _build_vegetation() -> void:
 	for i in palm_top_t.size():
 		var g := rng.randf_range(0.0, 1.0)
 		palm_c.append(Color(0.05 + g * 0.09, 0.22 + g * 0.19, 0.05 + g * 0.05))
-	_multimesh(canopy_mesh, canopy_mat, palm_top_t, palm_c)
+	_multimesh(canopy_mesh, canopy_mat, palm_top_t, palm_c, 0.0, false)
 	# --- Ferns (food) ---
 	var fern_mesh := SphereMesh.new()
 	fern_mesh.radius = 0.85
@@ -931,6 +947,9 @@ func _build_vegetation() -> void:
 	fern_mmi.multimesh = fern_mm
 	fern_mmi.material_override = fern_mat
 	fern_mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	fern_mmi.visibility_range_end = 135.0
+	fern_mmi.visibility_range_end_margin = 18.0
+	fern_mmi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
 	add_child(fern_mmi)
 	# --- Grass tufts ---
 	var tuft_mesh := CylinderMesh.new()
@@ -963,7 +982,7 @@ func _build_vegetation() -> void:
 			p + Vector3(0, 0.4 * sy, 0)))
 		var g := rng.randf()
 		tuft_c.append(Color(0.06 + g * 0.08, 0.19 + g * 0.13, 0.05 + g * 0.04))
-	var tufts := _multimesh(tuft_mesh, tuft_mat, tuft_t, tuft_c)
+	var tufts := _multimesh(tuft_mesh, tuft_mat, tuft_t, tuft_c, 95.0, false)
 	tufts.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	# --- Rocks ---
 	var rock_mesh := SphereMesh.new()
@@ -983,7 +1002,8 @@ func _build_vegetation() -> void:
 			p + Vector3(0, 0.15 * s, 0)))
 		if s > 0.9:
 			colliders.append({"x": p.x, "z": p.z, "r": 0.85 * s})
-	_multimesh(rock_mesh, rock_mat, rock_t)
+	_multimesh(rock_mesh, rock_mat, rock_t, [], 240.0)
+	_build_collider_grid() # v0.7.0 spatial hash for _collide
 
 func _fern_transform(i: int) -> void:
 	var f: Dictionary = ferns[i]
@@ -1979,7 +1999,7 @@ func debug_state() -> Dictionary:
 		"started": started, "player_pos": player_pos, "hp": hp, "hunger": hunger,
 		"thirst": thirst, "growth": growth, "stage": stage_name(),
 		"wild_total": wild.size(), "counts": counts, "ferns": ferns.size(),
-		"day": day, "day_t": day_t, "version": "0.6.2",
+		"day": day, "day_t": day_t, "version": "0.7.0",
 		"player_species": player_species, "selected_species": selected_species,
 		"diet": P()["diet"], "meats": meats.size(),
 		"hp_max": hp_max(), "hunger_cap": hunger_cap(), "thirst_cap": thirst_cap(),
@@ -3220,23 +3240,41 @@ func _process(delta: float) -> void:
 			DinoModel.update_anim(player_parts, 0.0, delta, 0.0)
 		else:
 			DinoFactory.animate(player_parts, 0.0, 0.0, 0.25, time_alive)
-	# Fern regrowth
-	for f in ferns:
-		if float(f["amount"]) < 1.0:
-			f["amount"] = minf(1.0, float(f["amount"]) + delta * 0.008)
-			_fern_transform(int(f["idx"]))
+	# Fern regrowth (v0.7.0: staggered to 4Hz, was 200 checks/frame)
+	fern_regrow_acc += delta
+	if fern_regrow_acc >= 0.25:
+		var fdt := fern_regrow_acc
+		fern_regrow_acc = 0.0
+		for f in ferns:
+			if float(f["amount"]) < 1.0:
+				f["amount"] = minf(1.0, float(f["amount"]) + fdt * 0.008)
+				_fern_transform(int(f["idx"]))
+
+func _build_collider_grid() -> void:
+	collider_grid.clear()
+	for c in colliders:
+		var cell := Vector2i(floori(float(c["x"]) / COLLIDER_CELL), floori(float(c["z"]) / COLLIDER_CELL))
+		if not collider_grid.has(cell):
+			collider_grid[cell] = []
+		collider_grid[cell].append(c)
 
 func _collide(pos: Vector3, radius: float) -> Vector3:
 	# Circle push-out vs trunk/rock colliders: slide around, never snag.
-	for c in colliders:
-		var dx := pos.x - float(c["x"])
-		var dz := pos.z - float(c["z"])
-		var rr := radius + float(c["r"])
-		var d2 := dx * dx + dz * dz
-		if d2 < rr * rr and d2 > 0.0001:
-			var d := sqrt(d2)
-			pos.x = float(c["x"]) + dx / d * rr
-			pos.z = float(c["z"]) + dz / d * rr
+	# v0.7.0: spatial-hash lookup (3x3 cells) instead of scanning all
+	# ~374 colliders for every dino every frame.
+	var cx := floori(pos.x / COLLIDER_CELL)
+	var cz := floori(pos.z / COLLIDER_CELL)
+	for gx in range(cx - 1, cx + 2):
+		for gz in range(cz - 1, cz + 2):
+			for c in collider_grid.get(Vector2i(gx, gz), []):
+				var dx := pos.x - float(c["x"])
+				var dz := pos.z - float(c["z"])
+				var rr := radius + float(c["r"])
+				var d2 := dx * dx + dz * dz
+				if d2 < rr * rr and d2 > 0.0001:
+					var d := sqrt(d2)
+					pos.x = float(c["x"]) + dx / d * rr
+					pos.z = float(c["z"]) + dz / d * rr
 	return pos
 
 func _update_player(delta: float) -> void:
@@ -3618,9 +3656,21 @@ func _trike_formation_slot(d: Dictionary, centre: Vector3,
 	slot.y = height_at(slot.x, slot.z)
 	return slot
 
-func _update_wild(delta: float) -> void:
+func _update_wild(delta_in: float) -> void:
 	var night := _is_night()
 	for d in wild:
+		# v0.7.0 far-AI tick staggering: dinos >110m from the player
+		# (and not latched/combat) think at ~15Hz with accumulated
+		# delta; near dinos keep full rate. Movement/timers use the
+		# accumulated step, so behaviour is unchanged, just coarser.
+		var delta := delta_in
+		var _far_d := Vector2(player_pos.x - d["pos"].x, player_pos.z - d["pos"].z).length()
+		if started and _far_d > 110.0 and int(d.get("latched_by", 0)) == 0:
+			d["tick_acc"] = float(d.get("tick_acc", 0.0)) + delta_in
+			if float(d["tick_acc"]) < 0.066:
+				continue
+			delta = float(d["tick_acc"])
+			d["tick_acc"] = 0.0
 		if float(d["hp"]) <= 0.0:
 			_kill_wild(d) # gored/bitten to death: carcass + respawn
 		d["state_t"] = float(d["state_t"]) - delta
@@ -4055,6 +4105,7 @@ func _move_dino(d: Dictionary, desired: Vector3, speed: float, graze_target: flo
 		var diffp := Vector2(pos.x - player_pos.x, pos.z - player_pos.z)
 		if diffp.length() > 0.01 and diffp.length() < 2.6 and d["species"] != "raptor":
 			sep += Vector3(diffp.normalized().x, 0, diffp.normalized().y) * 0.8
+	var spd_want := speed
 	var want_vel := desired * speed + sep * 2.2
 	if float(d["slow_t"]) > 0.0:
 		want_vel *= float(d["slow_mult"])
@@ -4083,6 +4134,22 @@ func _move_dino(d: Dictionary, desired: Vector3, speed: float, graze_target: flo
 		pos.z *= WORLD_R / dist_c
 	var target_y := maxf(height_at(pos.x, pos.z), WATER_Y - 0.5)
 	pos.y = lerpf(pos.y, target_y, damp_k(14.0, delta)) if absf(target_y - pos.y) < 2.5 else target_y
+	# v0.7.0 stuck recovery: wanting to move but barely progressing
+	# (wedged on a trunk/rock/shore) -> sidestep nudge + retarget.
+	if speed > 1.0 and spd_want > 1.0:
+		var moved := Vector2(pos.x - float(d.get("last_x", pos.x)), pos.z - float(d.get("last_z", pos.z))).length()
+		if moved < speed * delta * 0.25:
+			d["stuck_t"] = float(d.get("stuck_t", 0.0)) + delta
+			if float(d["stuck_t"]) > 1.2:
+				d["stuck_t"] = 0.0
+				var side := Vector3(-desired.z, 0, desired.x) * (1.0 if rng.randf() < 0.5 else -1.0)
+				pos += side * 1.6
+				pos = _collide(pos, float(st["radius"]) * float(d["scale"]))
+				d["state_t"] = 0.0 # pick a fresh wander target next think
+		else:
+			d["stuck_t"] = 0.0
+	d["last_x"] = pos.x
+	d["last_z"] = pos.z
 	d["pos"] = pos
 	d["vel"] = vel
 	var spd := Vector2(vel.x, vel.z).length()
@@ -4275,3 +4342,60 @@ func _update_camera(delta: float) -> void:
 			cos(time_alive * 67.0)) * shake_amt * 0.35
 	cam.look_at(cam_focus_smooth, Vector3.UP)
 
+
+## Verification v0.7.0: perf budgets — collider grid equivalence,
+## shadow/MSAA caps, visibility ranges, far-AI staggering, counts.
+func debug_perf_checks() -> Dictionary:
+	var grid_total := 0
+	for cell in collider_grid:
+		grid_total += (collider_grid[cell] as Array).size()
+	# Grid collide must match brute-force collide on sample points.
+	var grid_ok := true
+	var rng2 := RandomNumberGenerator.new()
+	rng2.seed = 777
+	for i in 60:
+		var p := Vector3(rng2.randf_range(-190, 190), 0, rng2.randf_range(-190, 190))
+		var a := _collide(p, 0.8)
+		var b := p
+		for c in colliders:
+			var dx := b.x - float(c["x"])
+			var dz := b.z - float(c["z"])
+			var rr := 0.8 + float(c["r"])
+			var d2 := dx * dx + dz * dz
+			if d2 < rr * rr and d2 > 0.0001:
+				var dd := sqrt(d2)
+				b.x = float(c["x"]) + dx / dd * rr
+				b.z = float(c["z"]) + dz / dd * rr
+		if Vector2(a.x - b.x, a.z - b.z).length() > 0.01:
+			grid_ok = false
+	# Count draw-ish nodes + multimesh instances.
+	var mmi_count := 0
+	var mm_instances := 0
+	var vis_culled := 0
+	var stack: Array = [self]
+	while not stack.is_empty():
+		var n: Node = stack.pop_back()
+		for ch in n.get_children():
+			stack.append(ch)
+		if n is MultiMeshInstance3D:
+			mmi_count += 1
+			mm_instances += (n as MultiMeshInstance3D).multimesh.instance_count
+			if (n as MultiMeshInstance3D).visibility_range_end > 0.0:
+				vis_culled += 1
+	var far_count := 0
+	for d in wild:
+		if Vector2(player_pos.x - d["pos"].x, player_pos.z - d["pos"].z).length() > 110.0:
+			far_count += 1
+	var sane := grid_total == colliders.size() and grid_ok \
+		and sun.directional_shadow_max_distance <= 160.0 \
+		and int(ProjectSettings.get_setting("rendering/anti_aliasing/quality/msaa_3d")) <= 1 \
+		and vis_culled >= 3 and wild.size() == 32
+	return {"sane": sane, "colliders": colliders.size(),
+		"grid_cells": collider_grid.size(), "grid_total": grid_total,
+		"grid_matches_brute_force": grid_ok,
+		"shadow_max_distance": sun.directional_shadow_max_distance,
+		"msaa_3d": int(ProjectSettings.get_setting("rendering/anti_aliasing/quality/msaa_3d")),
+		"multimesh_nodes": mmi_count, "multimesh_instances": mm_instances,
+		"visibility_culled_multimeshes": vis_culled,
+		"wild": wild.size(), "far_ai_staggered": far_count,
+		"version": debug_state()["version"]}

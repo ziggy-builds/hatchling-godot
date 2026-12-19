@@ -97,6 +97,22 @@ buck/shake detach transitions) follows the standard
 state-machine/attachment patterns those projects use; code is
 original.
 
+## Optimize/polish approach (v0.7.0)
+
+No third-party optimization code or assets are shipped. Candidates
+were evaluated on GitHub (repository search: godot optimization
+mobile / godot lod / godot multimesh grass / godot performance web /
+godot game feel juice): godot-smart-graphics-settings
+(lucasbecker-dev, MIT) is an adaptive-quality settings addon —
+scene/settings oriented, heavier than the fixed phone budget here;
+godot-lod (godot-extended-libraries, MIT) targets Godot 3.x;
+Juicee (Kelpekk, MIT) and saltmire-juice (MIT) are game-feel kits
+whose hitstop/shake/flash patterns were already implemented
+originally in v0.6.0. The shipped spatial-hash collision, shadow/
+MSAA caps, MultiMesh visibility ranges, AI tick staggering and HUD
+ghost bars follow standard Godot mobile-optimization practice;
+code is original.
+
 ## Everything else
 
 World, terrain, vegetation, code and audio-free systems are original

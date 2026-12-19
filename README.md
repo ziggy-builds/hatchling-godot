@@ -11,9 +11,23 @@ watch the tree line — wild raptors hunt at dusk, trike herds defend their own,
 compys zigzag away, and your own kind (herd/flock/pack) stays close.
 4-minute day/night cycle with dawn gold, dusk orange, and moonlit nights.
 
-Version: v0.6.2
+Version: v0.7.0
 
 ## Changelog
+- v0.7.0 (2026-12-19, Cat: "Use Github to optimize and polish
+  everything we have so far"): no new features. Performance:
+  collider spatial hash (3x3-cell lookup replaces scanning all
+  ~391 trunk/rock colliders per dino per frame; equivalence to
+  brute force asserted), shadow camera 260m -> 150m with 2 splits
+  + capped atlases (2048/1024), MSAA 4x -> 2x, MultiMesh
+  visibility ranges with fade (grass tufts 95m, ferns 135m, rocks
+  240m), crown/palm-top shadow casting off (lower canopy carries
+  it), far-AI tick staggering (dinos >110m think at ~15Hz with
+  accumulated delta), fern regrowth staggered to 4Hz. Polish:
+  HUD bars ease with pale ghost trails on loss, low-HP pulse,
+  stuck-dino recovery (sidestep + retarget when wedged >1.2s).
+  GitHub perf/polish tools evaluated (see CREDITS.md); patterns
+  implemented originally. debug_perf_checks asserts budgets.
 - v0.6.2 (2026-12-19, Cat: "Have the raptors pounce attack attach
   to the sides of larger dinosaur until either you jump off, they
   buck you off, or your stam rans out, latching onto a dinosaur
