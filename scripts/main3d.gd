@@ -1,5 +1,5 @@
 extends Node3D
-## HATCHLING — Godot 3D (v0.4.1). Jurassic-valley rebuild of the 2D M1 slice.
+## HATCHLING — Godot 3D (v0.4.2). Jurassic-valley rebuild of the 2D M1 slice.
 ## Same scope: grow through 4 stages, eat/drink, trike herd + compy prey +
 ## raptor hunters, day/night. Para/Trike/Raptor: Quaternius CC0 rigged
 ## models (see CREDITS.md); compy procedural; factory kept as fallback.
@@ -318,9 +318,9 @@ void fragment() {
 	// v0.4.1 shoreline grading: dry sand above, a darker wet band
 	// hugging the waterline, olive-brown lakebed below. Height-driven
 	// so lake and river banks grade identically with no hard edge.
-	vec3 dry_sand = mix(vec3(0.52, 0.44, 0.27), vec3(0.64, 0.55, 0.35), fine);
-	vec3 wet_sand = mix(vec3(0.30, 0.24, 0.15), vec3(0.38, 0.31, 0.19), fine);
-	float wet = 1.0 - smoothstep(water_y + 0.04, water_y + 0.62, wpos.y);
+	vec3 dry_sand = mix(vec3(0.47, 0.41, 0.27), vec3(0.57, 0.50, 0.34), fine);
+	vec3 wet_sand = mix(vec3(0.24, 0.21, 0.14), vec3(0.31, 0.27, 0.18), fine);
+	float wet = 1.0 - smoothstep(water_y + 0.03, water_y + 0.38, wpos.y); // v0.4.2 narrower mud band
 	vec3 sand = mix(dry_sand, wet_sand, wet);
 	float bed = 1.0 - smoothstep(water_y - 1.1, water_y - 0.05, wpos.y);
 	sand = mix(sand, vec3(0.24, 0.27, 0.16), bed * 0.55);
@@ -404,7 +404,8 @@ func _splat_weights(x: float, z: float, h: float, nrm: Vector3) -> Color:
 	# get the same treatment by channel distance + height.
 	var lake_shore := _smooth(1.05, 0.40, h) * _smooth(100.0, 80.0, ld)
 	var lake_bed := _smooth(0.35, -0.9, h) * _smooth(102.0, 76.0, ld)
-	var river_shore := _smooth(0.95, 0.25, h) * _smooth(16.0, 8.0, river_d) \
+	# v0.4.2: narrower muddy bank (was 16/8m)
+	var river_shore := _smooth(0.95, 0.25, h) * _smooth(12.0, 6.5, river_d) \
 		* _smooth(-78.0, -55.0, z) * _smooth(158.0, 128.0, z)
 	var sand := lake_shore * 2.2 + lake_bed * 3.4 + river_shore * 2.2
 	var shore_amt := clampf(maxf(lake_shore, river_shore), 0.0, 1.0)
@@ -512,13 +513,13 @@ void fragment() {
 	float d = max(depth_m, 0.0);
 	// Depth gradient: exponential so the first metre does most of the
 	// work — shallows stay clear enough to read the sandy bed.
-	float depth_t = 1.0 - exp(-d * 0.80);
+	float depth_t = 1.0 - exp(-d * 1.15); // v0.4.2 river centre reaches deep colour
 	vec3 col = mix(shallow_color.rgb, deep_color.rgb, depth_t);
 	// Moving ripple normals (two scrolling wave sets) so the surface
 	// catches light instead of reading as flat plastic.
-	float w1 = sin(p.x * 1.9 + TIME * 1.5 + fbm(p * 0.35 + TIME * 0.05) * 4.0);
-	float w2 = cos(p.y * 2.3 - TIME * 1.15 + fbm(p * 0.28 - TIME * 0.04) * 4.0);
-	NORMAL_MAP = vec3(0.5 + w1 * 0.055, 0.5 + w2 * 0.055, 1.0);
+	float w1 = sin(p.x * 1.25 + p.y * 0.65 + TIME * 1.1 + fbm(p * 0.30 + TIME * 0.04) * 6.5);
+	float w2 = cos(p.y * 1.45 - p.x * 0.85 - TIME * 0.85 + fbm(p * 0.24 - TIME * 0.03) * 6.5);
+	NORMAL_MAP = vec3(0.5 + w1 * 0.026, 0.5 + w2 * 0.026, 1.0); // v0.4.2 soft, no stripe bands
 	NORMAL_MAP_DEPTH = 1.0;
 	// Fresnel sky reflection, capped so grazing angles deepen toward
 	// sky blue instead of washing out to the old pale disc.
@@ -534,12 +535,12 @@ void fragment() {
 	float lace = fbm(p * 1.35 + vec2(TIME * 0.10, -TIME * 0.07));
 	float pulse = 0.16 * sin(TIME * 1.35 - d * 16.0);
 	float foam = band * smoothstep(0.50, 0.78, lace + pulse);
-	col = mix(col, vec3(0.93, 0.97, 0.96), foam * 0.80);
-	alpha = max(alpha, foam * 0.60 * edge);
+	col = mix(col, vec3(0.84, 0.90, 0.90), foam * 0.45);
+	alpha = max(alpha, foam * 0.35 * edge);
 	ALBEDO = col;
 	ALPHA = alpha;
-	ROUGHNESS = 0.08 + 0.14 * fbm(p * 0.8 + TIME * 0.06);
-	SPECULAR = 0.70;
+	ROUGHNESS = 0.16 + 0.16 * fbm(p * 0.8 + TIME * 0.06);
+	SPECULAR = 0.42; // v0.4.2 less sun-glint striping at dusk
 	METALLIC = 0.0;
 }
 """
@@ -801,13 +802,25 @@ func _build_vegetation() -> void:
 	tuft_mat.roughness = 0.95
 	var tuft_t: Array = []
 	var tuft_c: Array = []
-	for i in 2600: # v0.3.7: denser ground cover (was 1600, single colour)
+	for i in 2600: # v0.3.7 denser cover; v0.4.2 deeper/desaturated, varied
 		var p := _scatter_pos(4, 200, 0)
-		var s := rng.randf_range(0.7, 1.9)
-		tuft_t.append(Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(s, s, s)),
-			p + Vector3(0, 0.4 * s, 0)))
+		# Keep tufts off the worn path and river banks (neon cones on dirt)
+		for attempt in 6:
+			var pa := Vector2(24, 30)
+			var pb := Vector2(-8, -38)
+			var pt := clampf((Vector2(p.x, p.z) - pa).dot(pb - pa) / (pb - pa).length_squared(), 0.0, 1.0)
+			var path_d := (pa + (pb - pa) * pt).distance_to(Vector2(p.x, p.z))
+			var river_d := absf((p.x - 6.0) * 0.83 - (p.z + 40.0) * 0.55)
+			if path_d > 4.5 and river_d > 11.0:
+				break
+			p = _scatter_pos(4, 200, 0)
+		var s := rng.randf_range(0.6, 1.6)
+		var sy := s * rng.randf_range(0.55, 1.05)
+		tuft_t.append(Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(
+			Vector3(s * rng.randf_range(0.8, 1.25), sy, s * rng.randf_range(0.8, 1.25))),
+			p + Vector3(0, 0.4 * sy, 0)))
 		var g := rng.randf()
-		tuft_c.append(Color(0.08 + g * 0.14, 0.30 + g * 0.24, 0.07 + g * 0.06))
+		tuft_c.append(Color(0.06 + g * 0.08, 0.19 + g * 0.13, 0.05 + g * 0.04))
 	var tufts := _multimesh(tuft_mesh, tuft_mat, tuft_t, tuft_c)
 	tufts.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	# --- Rocks ---
@@ -1082,7 +1095,7 @@ func debug_state() -> Dictionary:
 		"started": started, "player_pos": player_pos, "hp": hp, "hunger": hunger,
 		"thirst": thirst, "growth": growth, "stage": stage_name(),
 		"wild_total": wild.size(), "counts": counts, "ferns": ferns.size(),
-		"day": day, "day_t": day_t, "version": "0.4.1",
+		"day": day, "day_t": day_t, "version": "0.4.2",
 		"hp_max": hp_max(), "hunger_cap": hunger_cap(), "thirst_cap": thirst_cap(),
 		"stamina": stamina, "stamina_pool": stamina_pool(),
 		"bite_cd": bite_cd, "attack_t": attack_t,
@@ -1278,6 +1291,12 @@ func debug_grade_checks() -> Dictionary:
 	sane = sane and (m["fog_color"] as Color).b >= (m["fog_color"] as Color).g
 	sane = sane and (nt["sky_top"] as Color).b < 0.25 and float(nt["ambient"]) < 0.4
 	sane = sane and (dk["sky_horizon"] as Color).r > (dk["sky_horizon"] as Color).b
+	# v0.4.2 dusk: warm but not murk — horizon blue retained, fog and
+	# water keep blue-green identity (Cat 18:24 river-as-dirt-road shot).
+	sane = sane and (dk["sky_horizon"] as Color).b > 0.30
+	sane = sane and (dk["fog_color"] as Color).b >= (dk["fog_color"] as Color).r
+	sane = sane and (dk["water"] as Color).b > (dk["water"] as Color).r * 2.0
+	sane = sane and (dk["water"] as Color).g > (dk["water"] as Color).r
 	sane = sane and (n["water"] as Color).a >= 0.8
 	day_t = saved_t
 	_update_sun()
@@ -2137,32 +2156,37 @@ func _update_sun() -> void:
 	var day_amt := clampf(elev * 1.6, 0.0, 1.0)
 	var dusk_amt := clampf(1.0 - absf(elev) * 2.6, 0.0, 1.0) * (1.0 if elev > -0.12 else 0.25)
 	sun.light_energy = lerpf(0.16, 1.15, day_amt)
-	sun.light_color = Color(0.55, 0.65, 0.95).lerp(Color(1.0, 0.97, 0.90), day_amt).lerp(Color(1.0, 0.55, 0.28), dusk_amt * 0.75)
-	sky_mat.sky_top_color = Color(0.02, 0.04, 0.12).lerp(Color(0.16, 0.42, 0.78), day_amt).lerp(Color(0.38, 0.24, 0.42), dusk_amt * 0.45)
-	sky_mat.sky_horizon_color = Color(0.07, 0.10, 0.20).lerp(Color(0.55, 0.72, 0.86), day_amt).lerp(Color(0.95, 0.50, 0.26), dusk_amt * 0.8)
+	# v0.4.2: dusk was orange-brown murk (Cat 18:24 shot) — gentler
+	# warm lerps so greens/blues keep separation at golden hour.
+	sun.light_color = Color(0.55, 0.65, 0.95).lerp(Color(1.0, 0.97, 0.90), day_amt).lerp(Color(1.0, 0.64, 0.40), dusk_amt * 0.45)
+	sky_mat.sky_top_color = Color(0.02, 0.04, 0.12).lerp(Color(0.16, 0.42, 0.78), day_amt).lerp(Color(0.30, 0.26, 0.46), dusk_amt * 0.35)
+	sky_mat.sky_horizon_color = Color(0.07, 0.10, 0.20).lerp(Color(0.55, 0.72, 0.86), day_amt).lerp(Color(0.92, 0.56, 0.34), dusk_amt * 0.55)
 	sky_mat.ground_horizon_color = sky_mat.sky_horizon_color.darkened(0.25)
 	var e := env.environment
 	# Fog harmonised with the horizon (v0.3.7: was lerped toward teal
 	# 0.32/0.50/0.56, which walled the valley in dark teal).
-	e.fog_light_color = sky_mat.sky_horizon_color.lerp(Color(0.58, 0.70, 0.78), 0.22)
+	e.fog_light_color = sky_mat.sky_horizon_color.lerp(Color(0.52, 0.66, 0.78), 0.22 + dusk_amt * 0.28)
 	# v0.2.0 noon fog 0.0034 white-outed the valley at gameplay range;
 	# 0.0011 leaves the floor clear and only hazes the mountain ring.
 	e.fog_density = lerpf(0.0016, 0.00055, day_amt) + dusk_amt * 0.00035
 	e.ambient_light_energy = lerpf(0.30, 0.62, day_amt)
+	# Cool fill at dusk: sky ambient alone turned everything orange.
+	e.ambient_light_color = Color(0.45, 0.56, 0.72)
+	e.ambient_light_sky_contribution = 1.0 - dusk_amt * 0.38
 	if water_mat != null:
 		# v0.4.1 depth-shader uniforms follow the day cycle: deep centre,
 		# pale shallows, sky reflection tint. Deep alpha stays >= 0.9 so
 		# the centre reads as water, not glass; edges fade in shader.
 		var deep := Color(0.004, 0.03, 0.07, 0.93) \
 			.lerp(Color(0.012, 0.17, 0.30, 0.93), day_amt) \
-			.lerp(Color(0.07, 0.12, 0.20, 0.93), dusk_amt * 0.35)
+			.lerp(Color(0.02, 0.10, 0.19, 0.93), dusk_amt * 0.35)
 		var shallow := Color(0.02, 0.07, 0.10, 1.0) \
 			.lerp(Color(0.16, 0.46, 0.48, 1.0), day_amt) \
-			.lerp(Color(0.35, 0.30, 0.28, 1.0), dusk_amt * 0.35)
+			.lerp(Color(0.09, 0.29, 0.34, 1.0), dusk_amt * 0.40) # v0.4.2 was pink-tan
 		water_mat.set_shader_parameter("deep_color", deep)
 		water_mat.set_shader_parameter("shallow_color", shallow)
 		water_mat.set_shader_parameter("sky_color",
-			sky_mat.sky_horizon_color.lerp(Color(0.30, 0.52, 0.72), 0.45))
+			sky_mat.sky_horizon_color.lerp(Color(0.26, 0.48, 0.70), 0.45 + dusk_amt * 0.28))
 
 func _update_camera(delta: float) -> void:
 	var stage_s: float = STAGE_SCALE[stage_idx()]

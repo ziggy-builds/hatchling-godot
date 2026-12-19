@@ -81,15 +81,15 @@ static func build(species: String, tint_variation: bool = false) -> Dictionary:
 ## toward each species' identity colour; wild individuals then get
 ## per-individual variation on top. Player gets base tint only.
 const BASE_TINT := {
-	"para": Color(0.68, 0.84, 0.55),   # olive-green, kills blue-grey
-	"trike": Color(0.88, 0.80, 0.68),  # warm stone
-	"raptor": Color(0.82, 0.70, 0.60), # warm brown
+	"para": Color(0.66, 0.82, 0.56),   # olive-green, kills blue-grey
+	"trike": Color(0.80, 0.76, 0.68),  # stone (v0.4.2 desaturated)
+	"raptor": Color(0.60, 0.57, 0.52), # grey-brown (v0.4.2: was solid red at dusk)
 }
 
 static func _tint(mi: MeshInstance3D, species: String, variation: bool) -> void:
 	if _rng.seed == 0:
 		_rng.seed = 20261219
-	var warm := _rng.randf_range(-0.06, 0.08) if variation else 0.0
+	var warm := _rng.randf_range(-0.03, 0.04) if variation else 0.0
 	var bright := _rng.randf_range(0.88, 1.10) if variation else 1.0
 	var base: Color = BASE_TINT.get(species, Color(1, 1, 1))
 	for i in mi.mesh.get_surface_count():

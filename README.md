@@ -8,9 +8,29 @@ You are a young Parasaurolophus in a misty valley: eat ferns to grow through 4 s
 Utahraptors hunt at dusk. Triceratops herds graze and flee; Compsognathus zigzag away.
 4-minute day/night cycle with dawn gold, dusk orange, and moonlit nights.
 
-Version: v0.4.1
+Version: v0.4.2
 
 ## Changelog
+- v0.4.2 (2026-12-19, Cat v0.4.1 dusk screenshot 18:24, raptor biting
+  player by the river): river read as a wide pink/tan dirt road with
+  stripe ripples, raptor solid saturated red, grass tufts neon
+  triangles, dusk grade orange-brown murk. Fixes: dusk warm lerps
+  gentler (sun 0.75->0.45 toward a less red target, horizon
+  0.8->0.55), fog pulled cooler at dusk, cool ambient fill (sky
+  contribution 1.0->0.62 at peak dusk) so greens/blues separate at
+  golden hour; water keeps blue-green identity at dusk (shallow
+  lerp target was pink-tan 0.35/0.30/0.28, now 0.09/0.29/0.34;
+  sky-reflection tint cooled), depth gradient steepened so the
+  river centre reaches deep colour, ripple normals halved and
+  de-regularised (cross terms + stronger noise warp, no stripe
+  bands), foam/specular softened; wet/mud band narrowed
+  (height band 0.62->0.38m, river shore splat 16/8m -> 12/6.5m),
+  sand colours less pink; raptor base tint desaturated/darkened
+  (0.82/0.70/0.60 -> 0.60/0.57/0.52 grey-brown), trike stone
+  desaturated, per-individual warm variation halved; grass tufts
+  deeper/desaturated (green max 0.54 -> 0.32), non-uniform scale,
+  kept off the worn path and river banks. debug_grade_checks now
+  asserts dusk horizon blue retained + fog/water blue-green.
 - v0.4.1 (2026-12-19, Cat screenshots: "the water needs its shores
   fixed for a smooth transition between land and water"): lake read as
   a flat pale-blue disc with a hard edge. Root cause: uniform-alpha
