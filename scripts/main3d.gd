@@ -1,5 +1,13 @@
 extends Node3D
-## HATCHLING — Godot 3D (v0.7.2).
+## HATCHLING — Godot 3D (v0.7.3).
+## v0.7.3 (Cat: install Blender + test pipeline): Blender 4.5.2 LTS
+## headless toolchain (~/workspace/blender/, script
+## scripts/build_assets.py there). Original low-poly assets built in
+## Blender Python, exported GLB: 3 jungle tree variants
+## (assets/blender/tree_*.glb, vertex colours) instanced as 90 of
+## the 300 valley trees (mixed with procedural), plus a rigged
+## test critter (armature + Idle/Walk clips) proving the
+## rigging/animation path. debug_blender_checks.
 ## v0.7.2 (Cat: blood system + rest, GitHub-informed): per-attack
 ## bleed chance (species.gd BLEED), raptor bonus chance/dps, stacking
 ## severity tiers, blood trail drops + scent tracking, REST button
@@ -173,6 +181,17 @@ var overlay: Control
 var water_mat: ShaderMaterial # v0.4.1 depth-faded shoreline water
 var water_mi: MeshInstance3D # lake mesh, for shore verification
 var tree_debug: Array = [] # {x,z,bottom} trunk bases, for grounding checks
+# v0.7.3 Blender pipeline assets (original, built headless in Blender
+# 4.5.2 Python, exported GLB; see ~/workspace/blender/README-SETUP.md)
+const BLENDER_TREES := [
+	preload("res://assets/blender/tree_broadleaf.glb"),
+	preload("res://assets/blender/tree_emergent.glb"),
+	preload("res://assets/blender/tree_buttress.glb"),
+]
+const BLENDER_CRITTER := preload("res://assets/blender/test_critter.glb")
+const BLENDER_TREE_COUNT := 90 # of 300 valley trees; rest stay procedural
+var blender_tree_counts: Array = [0, 0, 0]
+var _blender_keepalive: Array = [] # GLB instances kept alive (mesh source)
 var colliders: Array = [] # {x,z,r} trunk/rock circles for slide collision
 var collider_grid: Dictionary = {} # v0.7.0 spatial hash: Vector2i cell -> Array
 const COLLIDER_CELL := 16.0
@@ -867,6 +886,21 @@ func _multimesh(mesh: Mesh, material: Material, transforms: Array, colors: Array
 	add_child(mmi)
 	return mmi
 
+## v0.7.3: extract the (single) mesh from an imported GLB scene for
+## MultiMesh instancing. Instance kept alive in _blender_keepalive —
+## freeing GLB instances at runtime caused dummy-renderer errors.
+func _glb_mesh(scene: PackedScene) -> Mesh:
+	var inst: Node = scene.instantiate()
+	_blender_keepalive.append(inst)
+	var stack: Array = [inst]
+	while not stack.is_empty():
+		var n: Node = stack.pop_back()
+		if n is MeshInstance3D:
+			return (n as MeshInstance3D).mesh
+		for ch in n.get_children():
+			stack.append(ch)
+	return null
+
 func _build_vegetation() -> void:
 	# --- Trees: trunk + two canopy layers, instanced ---
 	var tree_pos: Array = []
@@ -887,7 +921,21 @@ func _build_vegetation() -> void:
 	var canopy_c: Array = []
 	var canopy2_t: Array = []
 	var canopy2_c: Array = []
-	for p in tree_pos:
+	var blender_t: Array = [[], [], []] # v0.7.3 per-variant transforms
+	for ti in tree_pos.size():
+		var p: Vector3 = tree_pos[ti]
+		if ti < BLENDER_TREE_COUNT:
+			# Blender tree: origin at trunk base, ~8-9.4m tall authored.
+			var variant := ti % 3
+			var bs := rng.randf_range(0.8, 1.4)
+			var byaw := rng.randf() * TAU
+			blender_t[variant].append(Transform3D(
+				Basis(Vector3.UP, byaw).scaled(Vector3(bs, bs, bs)),
+				Vector3(p.x, p.y - 0.3, p.z))) # sunk 0.3m, never floats
+			blender_tree_counts[variant] += 1
+			tree_debug.append({"x": p.x, "z": p.z, "bottom": p.y - 0.3})
+			colliders.append({"x": p.x, "z": p.z, "r": 0.5 * bs})
+			continue
 		var s := rng.randf_range(0.75, 1.65)
 		var sy := s * rng.randf_range(0.9, 1.3)
 		var yaw := rng.randf() * TAU
@@ -921,6 +969,15 @@ func _build_vegetation() -> void:
 	_multimesh(trunk_mesh, trunk_mat, trunk_t)
 	_multimesh(canopy_mesh, canopy_mat, canopy_t, canopy_c)
 	_multimesh(canopy_mesh, canopy_mat, canopy2_t, canopy2_c, 0.0, false) # crown shadow off: lower canopy carries it
+	# v0.7.3 Blender trees: vertex colours carry trunk/canopy palette.
+	var blender_mat := StandardMaterial3D.new()
+	blender_mat.vertex_color_use_as_albedo = true
+	blender_mat.albedo_color = Color(1, 1, 1)
+	blender_mat.roughness = 0.92
+	for variant in 3:
+		var mesh := _glb_mesh(BLENDER_TREES[variant])
+		if mesh != null and not (blender_t[variant] as Array).is_empty():
+			_multimesh(mesh, blender_mat, blender_t[variant])
 	# --- Palms near the lake shore ---
 	var palm_trunk_t: Array = []
 	var palm_top_t: Array = []
@@ -2193,7 +2250,7 @@ func debug_state() -> Dictionary:
 		"started": started, "player_pos": player_pos, "hp": hp, "hunger": hunger,
 		"thirst": thirst, "growth": growth, "stage": stage_name(),
 		"wild_total": wild.size(), "counts": counts, "ferns": ferns.size(),
-		"day": day, "day_t": day_t, "version": "0.7.2",
+		"day": day, "day_t": day_t, "version": "0.7.3",
 		"player_species": player_species, "selected_species": selected_species,
 		"diet": P()["diet"], "meats": meats.size(),
 		"hp_max": hp_max(), "hunger_cap": hunger_cap(), "thirst_cap": thirst_cap(),
@@ -4879,3 +4936,49 @@ func debug_perf_checks() -> Dictionary:
 		"visibility_culled_multimeshes": vis_culled,
 		"wild": wild.size(), "far_ai_staggered": far_count,
 		"version": debug_state()["version"]}
+
+## Verification v0.7.3: Blender pipeline — tree variants instanced in
+## the valley + rigged test critter clips play in Godot.
+func debug_blender_checks() -> Dictionary:
+	var total := 0
+	for c in blender_tree_counts:
+		total += int(c)
+	var mesh_ok: Array = []
+	for variant in 3:
+		var mesh := _glb_mesh(BLENDER_TREES[variant])
+		mesh_ok.append(mesh != null and mesh.get_surface_count() > 0)
+	# Rigged critter: instantiate hidden, find AnimationPlayer, play clips.
+	var critter: Node = BLENDER_CRITTER.instantiate()
+	critter.position = Vector3(0, -60, 0)
+	critter.visible = false
+	add_child(critter)
+	var ap: AnimationPlayer = null
+	var skeleton_found := false
+	var stack: Array = [critter]
+	while not stack.is_empty():
+		var n: Node = stack.pop_back()
+		if n is AnimationPlayer:
+			ap = n
+		if n is Skeleton3D:
+			skeleton_found = true
+		for ch in n.get_children():
+			stack.append(ch)
+	var clips: Array = []
+	var played: Array = []
+	if ap != null:
+		clips = Array(ap.get_animation_list())
+		for clip in clips:
+			ap.play(clip)
+			ap.advance(0.1)
+			if ap.current_animation == clip:
+				played.append(clip)
+	var sane := total == BLENDER_TREE_COUNT \
+		and blender_tree_counts == [30, 30, 30] \
+		and mesh_ok == [true, true, true] \
+		and skeleton_found and ap != null \
+		and clips.has("Idle") and clips.has("Walk") \
+		and played.size() == clips.size() and clips.size() >= 2
+	return {"sane": sane, "blender_trees_total": total,
+		"per_variant": blender_tree_counts, "mesh_ok": mesh_ok,
+		"critter_skeleton": skeleton_found, "critter_clips": clips,
+		"critter_played": played, "version": debug_state()["version"]}

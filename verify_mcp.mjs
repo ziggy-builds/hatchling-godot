@@ -59,6 +59,7 @@ await call('game_eval', { code: 'var s = get_tree().current_scene\nvar r = s.deb
 await call('game_eval', { code: 'var s = get_tree().current_scene\ns.debug_start_as("compy")\nreturn s.debug_dino_checks()' });
 await call('game_eval', { code: 'var s = get_tree().current_scene\nreturn s.debug_perf_checks()' });
 await call('game_eval', { code: 'var s = get_tree().current_scene\nreturn s.debug_bleed_checks()' });
+await call('game_eval', { code: 'var s = get_tree().current_scene\nreturn s.debug_blender_checks()' });
 await call('get_debug_output', {});
 await call('stop_project', {});
 clearTimeout(timeout); server.kill(); process.exit(0);

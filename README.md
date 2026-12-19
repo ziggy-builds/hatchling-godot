@@ -11,9 +11,20 @@ watch the tree line — wild raptors hunt at dusk, trike herds defend their own,
 compys zigzag away, and your own kind (herd/flock/pack) stays close.
 4-minute day/night cycle with dawn gold, dusk orange, and moonlit nights.
 
-Version: v0.7.2
+Version: v0.7.3
 
 ## Changelog
+- v0.7.3 (2026-12-19, Cat: "Install Blender + test pipeline"):
+  Blender 4.5.2 LTS installed headless at ~/workspace/blender/
+  (official mirror tarball; blender.org host 403s from this VM).
+  Original low-poly assets built in Blender Python
+  (~/workspace/blender/scripts/build_assets.py), exported GLB:
+  3 jungle tree variants (broadleaf/emergent/buttress, vertex
+  colours, 144-224 tris) instanced as 90 of 300 valley trees via
+  MultiMesh, mixed with procedural trees; rigged test critter
+  (armature + Idle/Walk clips) proving the rigging/animation
+  path into Godot. Toolchain doc: ~/workspace/blender/README-SETUP.md.
+  debug_blender_checks.
 - v0.7.2 (2026-12-19, Cat: "Use Github to add a blood system
   allowing raptors to bleed out prey, having attacks having the
   chance to make the opponent bleed, give raptors a bonus on their

@@ -132,6 +132,13 @@ use — data-driven status table (chance/dps/duration/stacks),
 tick-based DoT, pooled stylized particles/trail decals, and a
 rest/staunch recovery state — implemented originally.
 
+## Blender-made assets (v0.7.3)
+
+Tree variants and the rigged test critter in assets/blender/ are
+original work built with Blender 4.5.2 LTS (free/open-source,
+blender.org) via Python scripting; no third-party models, textures
+or code. Build script: ~/workspace/blender/scripts/build_assets.py.
+
 ## Everything else
 
 World, terrain, vegetation, code and audio-free systems are original
