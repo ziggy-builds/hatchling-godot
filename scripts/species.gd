@@ -19,6 +19,8 @@ extends RefCounted
 ## table for the player and every wild dino; overlay3d.gd reads it for the
 ## title-screen species cards. To rebalance a species, edit one row.
 ##
+## v0.6.2 raptor pounce-latch params live on the raptor pounce row
+## (latch_drain/dps/buck_*); host buck_bonus/shake_need on para/trike.
 ## v0.6.1 (Cat: "Increase raptors speed a Triceratops shouldn't be
 ## able to out ran them"): raptor cruise 7.0 -> 7.8 m/s (already
 ## faster than a trike's 7.3 sprint, before sprinting), sprint
@@ -80,7 +82,7 @@ const TABLE := {
 		# senses / behaviour
 		"sight": 70.0, "smell": 40.0, "hearing": 55.0,
 		"aggression": 0.10, "flee_threshold": 0.35, "boldness": 0.40,
-		"night_activity": 0.70,
+		"night_activity": 0.70, "buck_bonus": 0.0, "shake_need": 3.0,
 	},
 	"trike": {
 		"attacks": [
@@ -108,7 +110,7 @@ const TABLE := {
 		"growth_rate": 0.6, "fern_nutrition": 18.0,
 		"sight": 45.0, "smell": 25.0, "hearing": 35.0,
 		"aggression": 0.35, "flee_threshold": 0.25, "boldness": 0.80,
-		"night_activity": 0.35,
+		"night_activity": 0.35, "buck_bonus": 0.14, "shake_need": 2.2,
 	},
 	"compy": {
 		"attacks": [
@@ -141,7 +143,7 @@ const TABLE := {
 	"raptor": {
 		"attacks": [
 			{"id": "bite", "label": "BITE", "icon": "🦷", "kind": "single", "damage": 11.0, "range": 4.0, "arc_dot": -0.15, "cooldown": 0.90, "stamina": 7.0, "knockback": 1.5, "effect": "none", "effect_dur": 0.0, "effect_power": 0.0, "dash": 0.0, "anim": "attack", "sound": "raptor_bite", "desc": "Savage snap"},
-			{"id": "pounce", "label": "POUNCE", "icon": "🐾", "kind": "single", "damage": 18.0, "range": 10.5, "arc_dot": 0.20, "cooldown": 6.0, "stamina": 26.0, "knockback": 2.0, "effect": "knockdown", "effect_dur": 1.0, "effect_power": 0.0, "dash": 18.0, "anim": "jump", "sound": "raptor_pounce", "desc": "Leap pin — big damage if it lands"},
+			{"id": "pounce", "label": "POUNCE", "icon": "🐾", "kind": "single", "damage": 18.0, "range": 10.5, "arc_dot": 0.20, "cooldown": 6.0, "stamina": 26.0, "knockback": 2.0, "effect": "knockdown", "effect_dur": 1.0, "effect_power": 0.0, "dash": 18.0, "anim": "jump", "sound": "raptor_pounce", "desc": "Leap pin on small prey; LATCH onto a larger dino's flank (stamina drains, bite DoT, jump/buck/stamina-out ends it)", "latch_drain": 11.0, "latch_dps": 5.5, "latch_buck_drain": 7.0, "latch_buck_interval": 1.5, "latch_buck_chance": 0.18, "latch_buck_rise": 0.07, "latch_cd_after": 18.0},
 			{"id": "slash", "label": "SLASH", "icon": "🗡️", "kind": "single", "damage": 8.0, "range": 4.4, "arc_dot": -0.35, "cooldown": 3.0, "stamina": 15.0, "knockback": 3.0, "effect": "bleed", "effect_dur": 4.0, "effect_power": 2.5, "dash": 0.0, "anim": "attack", "sound": "raptor_slash", "desc": "Sickle-claw arc, bleeding wound"},
 		],
 		"name": "Utahraptor",

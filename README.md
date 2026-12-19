@@ -11,9 +11,31 @@ watch the tree line — wild raptors hunt at dusk, trike herds defend their own,
 compys zigzag away, and your own kind (herd/flock/pack) stays close.
 4-minute day/night cycle with dawn gold, dusk orange, and moonlit nights.
 
-Version: v0.6.1
+Version: v0.6.2
 
 ## Changelog
+- v0.6.2 (2026-12-19, Cat: "Have the raptors pounce attack attach
+  to the sides of larger dinosaur until either you jump off, they
+  buck you off, or your stam rans out, latching onto a dinosaur
+  drains stam" + "Use github"): raptor POUNCE landing on a larger
+  dino (Para/Trike) now LATCHES to its flank — position locked to
+  the side, facing into the body, bite DoT ticks (5.5 dps raw,
+  armour applies), stamina drains 11/s (+7 per host buck attempt).
+  Ends three ways: JUMP OFF (POUNCE button relabels; any attack
+  button releases), host bucks you off (attempt every 1.5s, chance
+  18% + 7%/s latched + trike bonus, throw + stun + small damage),
+  or stamina empties (fall off exhausted, 1s stun, sprint lockout).
+  Max latch ~5.8s from full stamina after the pounce cost; one
+  latch totals ~22.5 dmg on a trike (260 HP — cannot solo it) but
+  ~47.5 on a hatchling Para (70 HP — real danger). Compy prey is
+  pinned as before. Wild raptors latch too: onto a Para/Trike
+  player (shake off by mashing SPRINT/attacks — SPRINT relabels
+  SHAKE!, auto-buck progress if passive, 18s latch cooldown after)
+  and starving raptors onto wild trikes. Host is dragged to
+  ~0.72-0.78x speed. GitHub grapple/state-machine tools evaluated
+  (see CREDITS.md); attachment state machine implemented
+  originally. debug_latch_checks asserts attach/offset/drain/DoT/
+  jump/buck/exhausted/shake-off + balance totals.
 - v0.6.1 (2026-12-19, Cat: "Increase raptors speed a Triceratops
   shouldn't be able to out ran them. Have the Triceratops go into
   defense or hostile mode when predators are close not run away" +

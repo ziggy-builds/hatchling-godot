@@ -48,7 +48,7 @@ extends Control
 var game: Node = null
 const Species := preload("res://scripts/species.gd")
 const MOUSE_ID := -100
-const VERSION := "v0.6.1"
+const VERSION := "v0.6.2"
 var touches: Dictionary = {} # pointer id -> {role:String, pos:Vector2, origin:Vector2}
 var joy_active := false
 var joy_id := -1
@@ -606,7 +606,7 @@ func _draw() -> void:
 		eat_held, game.eat_label(), int(20.0 * ui))
 	_draw_action_button(L["btn_sprint_center"], float(L["btn_radius"]),
 		Color(0.50, 0.34, 0.10, 0.72), Color(0.92, 0.66, 0.16, 0.96),
-		sprint_held, "SPRINT", int(19.0 * ui))
+		sprint_held, "SHAKE!" if not game.player_latched_by.is_empty() else "SPRINT", int(19.0 * ui))
 	var hud_kit: Array = game.P()["attacks"]
 	var atk_centers: Array = [L["btn_bite_center"], L["btn_atk1_center"], L["btn_atk2_center"]]
 	var atk_radii: Array = [float(L["bite_radius"]), float(L["atk_radius"]), float(L["atk_radius"])]
@@ -632,7 +632,10 @@ func _draw() -> void:
 		var label_col := Color.WHITE if afford else Color(0.75, 0.75, 0.75, 0.85)
 		_center_text(c.x, c.y - 2.0 * ui, String(hud_kit[slot]["icon"]),
 			int(23.0 * ui), label_col, r * 2.0 - 8.0)
-		_center_text(c.x, c.y + 23.0 * ui, String(hud_kit[slot]["label"]),
+		var btn_label := String(hud_kit[slot]["label"])
+		if slot == 1 and game.latch_active:
+			btn_label = "JUMP OFF" # v0.6.2 latched: pounce button releases
+		_center_text(c.x, c.y + 23.0 * ui, btn_label,
 			int((24.0 if slot == 0 else 17.0) * ui), label_col, r * 2.0 - 6.0)
 
 	# Joystick: ~160px base, big knob (v0.5.2).

@@ -80,6 +80,23 @@ defensive-front formation slots, arrive steering, face-threat
 turning and leashed advance follow the standard steering-behaviour
 patterns those projects use; code is original.
 
+## Grapple/latch approach (v0.6.2)
+
+No third-party grapple code or assets are shipped. Candidates were
+evaluated on GitHub (repository search: godot grapple / godot latch /
+godot state machine addon / godot attachment bone): grappling-hook
+examples (ctwobosius/Grappling-Hook-Example, GPL-3.0;
+GarbajYT/godot-basic-grappling-hook, MIT; LuizZak/GodotGrapplingHook,
+MIT) are rope-swing demos for a player character, not creature
+attachment; state-machine addons (ninstar/Godot-StateMachineNodes,
+HotNoggin/Godot-State-Bot MIT, FlowHfsm) are scene-node-centric and
+don't fit data-driven dino dictionaries; LimboAI (MIT) remains a
+compiled GDExtension — web risk on phone. The shipped flank-latch
+(attach state, host-relative offset pinning, stamina-gated duration,
+buck/shake detach transitions) follows the standard
+state-machine/attachment patterns those projects use; code is
+original.
+
 ## Everything else
 
 World, terrain, vegetation, code and audio-free systems are original

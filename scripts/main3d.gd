@@ -1,5 +1,10 @@
 extends Node3D
-## HATCHLING — Godot 3D (v0.6.1). Jurassic-valley rebuild of the 2D M1 slice.
+## HATCHLING — Godot 3D (v0.6.2). Jurassic-valley rebuild of the 2D M1 slice.
+## v0.6.2 (Cat: raptor pounce attaches to larger dino's side until
+## jump off / bucked off / stamina out; latching drains stamina;
+## + "Use github"): flank-latch state machine for player+wild raptors,
+## host buck/shake-off, DoT ticks. GitHub grapple/state-machine tools
+## evaluated (CREDITS.md); attachment pattern implemented originally.
 ## v0.6.1 (Cat: "Increase raptors speed a Triceratops shouldn't be
 ## able to out ran them. Have the Triceratops go into defense or
 ## hostile mode when predators are close not run away" + "Use
@@ -86,8 +91,16 @@ var player_slow_t := 0.0
 var player_slow_mult := 1.0
 var player_bleed_t := 0.0
 var player_bleed_dps := 0.0
-var latch_target: Dictionary = {} # compy latch: wild dino being ridden
-var latch_t := 0.0
+var latch_target: Dictionary = {} # host wild dino (compy ride / raptor flank latch)
+var latch_t := 0.0 # compy timed latch remaining (raptor latch is stamina-gated)
+var latch_active := false # v0.6.2 player attached to latch_target's flank
+var latch_kind := "" # "compy" timed ride / "raptor" stamina latch
+var latch_side := 1.0 # +1 right flank, -1 left flank of host
+var latch_age := 0.0
+var latch_buck_t := 0.0 # host buck attempt timer
+var latch_dot_t := 0.0 # bite DoT tick timer
+var player_latched_by: Dictionary = {} # wild raptor latched onto the player
+var shake_meter := 0.0 # host-player shake-off progress (mash sprint/attacks)
 var last_sound_hook := "" # v0.5.1 sound-ready hook (no audio yet)
 # v0.6.0 combat feel: hitstop, shake, damage direction, input buffer,
 # pooled impact puffs. All cheap, capped, phone-safe.
@@ -338,6 +351,10 @@ func _reset_player() -> void:
 	player_bleed_t = 0.0
 	latch_target = {}
 	latch_t = 0.0
+	latch_active = false
+	latch_kind = ""
+	player_latched_by = {}
+	shake_meter = 0.0
 	player_pos = Vector3(24, 0, 30)
 	player_pos.y = height_at(player_pos.x, player_pos.z)
 	player_y_smooth = player_pos.y
@@ -1113,6 +1130,10 @@ func _add_wild(species: String, pos: Vector3, scl: float) -> void:
 		# v0.6.1 trike defence: anchor leash, facing override, paw timer
 		"defend_anchor": Vector3.INF, "face_yaw": -999.0,
 		"paw_t": rng.randf_range(1.0, 3.0),
+		# v0.6.2 raptor flank latch (attacker side + host side)
+		"latch_host": {}, "latch_on_player": false, "latch_side": 1.0,
+		"latch_age": 0.0, "latch_buck_t": 0.0, "latch_dot_t": 0.0,
+		"latch_cd": 0.0, "latched_by": 0, "buck_shake_t": 0.0,
 	}
 	wild.append(d)
 	_place(parts, pos, d["yaw"], scl)
@@ -1346,9 +1367,8 @@ func _hit_wild(d: Dictionary, atk: Dictionary, dmg_mult: float) -> bool:
 	_apply_effect_wild(d, atk, dmg_mult)
 	if float(d["hp"]) <= 0.0:
 		_show_toast("You killed the %s!" % tst["name"])
-		if latch_target == d:
-			latch_target = {}
-			latch_t = 0.0
+		if latch_target == d and latch_active:
+			_detach_player_latch("host_dead")
 		_kill_wild(d)
 		return true
 	if d["species"] in ["raptor", "compy"] and String(atk["effect"]) != "latch":
@@ -1371,6 +1391,11 @@ func _attack_target(atk: Dictionary) -> Dictionary:
 
 ## Fire attack slot 0/1/2. Works while steering/orbiting/sprinting.
 func try_attack(slot: int) -> bool:
+	if latch_active:
+		_detach_player_latch("jump") # any attack button = JUMP OFF
+		return true
+	if not player_latched_by.is_empty():
+		_player_shake(1.0) # attack mash shakes a latched raptor
 	if not started or dead_t > 0.0 or player_stun_t > 0.0:
 		return false
 	slot = clampi(slot, 0, 2)
@@ -1462,16 +1487,323 @@ func try_attack(slot: int) -> bool:
 	if best.is_empty():
 		return true # whiff: clip + cooldown + stamina still apply
 	var tst: Dictionary = Species.get_species(best["species"])
-	if String(atk["effect"]) == "latch":
-		latch_target = best
+	var is_compy_latch := String(atk["effect"]) == "latch"
+	var is_raptor_latch := player_species == "raptor" and String(atk["id"]) == "pounce" \
+		and _is_larger_host(String(best["species"]))
+	if is_compy_latch:
 		latch_t = float(atk["effect_dur"])
-		_show_toast("Latched onto the %s!" % tst["name"])
 	elif String(atk["id"]) == "charge":
 		player_stun_t = 0.0 # charge breaks a raptor's grip/pin
 		_show_toast("CHARGE hit the %s!" % tst["name"])
-	else:
+	elif not is_raptor_latch:
 		_show_toast("Your %s hit the %s!" % [String(atk["label"]).to_lower(), tst["name"]])
-	_hit_wild(best, atk, dmg_mult)
+	var died := _hit_wild(best, atk, dmg_mult)
+	if not died and is_compy_latch:
+		_attach_player_latch(best, "compy")
+	elif not died and is_raptor_latch:
+		_attach_player_latch(best, "raptor")
+	return true
+
+
+## --- v0.6.2 raptor pounce-latch (Cat) -------------------------------
+## Pounce landing on a LARGER dino (Para/Trike) attaches the raptor to
+## its flank: position locked to the side, bite DoT ticks, stamina
+## drains. Ends by jump-off, host bucking it off, or stamina empty.
+## Compy-sized prey is pinned as before. GitHub grapple/state-machine
+## addons evaluated (CREDITS.md); attachment is a small original state
+## machine over the data-driven dino dictionaries.
+func _latch_params() -> Dictionary:
+	return Species.attack("raptor", 1)
+
+func _is_larger_host(species: String) -> bool:
+	return species in ["para", "trike"]
+
+func player_latched() -> bool:
+	return latch_active
+
+func _flank_offset(host_species: String, host_scale: float, side: float) -> Vector3:
+	var hst: Dictionary = Species.get_species(host_species)
+	return Vector3(side * (float(hst["radius"]) * host_scale + 0.62), 0, 0)
+
+## World flank position: host pos + right*side offset + slight forward.
+func _flank_pos(host_pos: Vector3, host_yaw: float, host_species: String,
+		host_scale: float, side: float, bob: float = 0.0) -> Vector3:
+	var right := Vector3(cos(host_yaw), 0, -sin(host_yaw))
+	var fwd := Vector3(-sin(host_yaw), 0, -cos(host_yaw))
+	var off := _flank_offset(host_species, host_scale, side)
+	var p := host_pos + right * off.x + fwd * 0.15
+	p += right * side * sin(time_alive * 13.0) * 0.05 * bob
+	p.y = host_pos.y + clampf(float(Species.get_species(host_species)["head_height"]) * host_scale * 0.42, 0.35, 1.25) \
+		+ sin(time_alive * 11.0) * 0.05 * bob
+	return p
+
+func _side_from(attacker_pos: Vector3, host_pos: Vector3, host_yaw: float) -> float:
+	var right := Vector3(cos(host_yaw), 0, -sin(host_yaw))
+	return 1.0 if right.dot(attacker_pos - host_pos) >= 0.0 else -1.0
+
+func _attach_player_latch(host: Dictionary, kind: String) -> void:
+	latch_target = host
+	latch_active = true
+	latch_kind = kind
+	latch_age = 0.0
+	latch_dot_t = 0.45
+	latch_buck_t = float(_latch_params()["latch_buck_interval"])
+	latch_side = _side_from(player_pos, host["pos"], float(host["yaw"]))
+	host["latched_by"] = int(host.get("latched_by", 0)) + 1
+	attack_t = maxf(attack_t, 0.55)
+	attack_clip = "attack"
+	_spawn_puff(host["pos"], Color(0.92, 0.82, 0.62, 0.42), 1.2)
+	_show_toast("Latched onto the %s! POUNCE = JUMP OFF" % Species.get_species(host["species"])["name"])
+
+func _detach_player_latch(reason: String) -> void:
+	if not latch_active:
+		return
+	var host := latch_target
+	var side := latch_side
+	latch_active = false
+	latch_kind = ""
+	latch_target = {}
+	latch_t = 0.0
+	latch_active = false
+	latch_kind = ""
+	player_latched_by = {}
+	shake_meter = 0.0
+	if not host.is_empty():
+		host["latched_by"] = maxi(0, int(host.get("latched_by", 1)) - 1)
+		var right := Vector3(cos(float(host["yaw"])), 0, -sin(float(host["yaw"])))
+		var fwd := Vector3(-sin(float(host["yaw"])), 0, -cos(float(host["yaw"])))
+		match reason:
+			"jump":
+				player_vel = right * side * 7.0 + fwd * 2.0 + (host["vel"] as Vector3) * 0.5
+				attack_motion_kind = "leap"
+				attack_motion_t = 0.42
+				_show_toast("You leap clear!")
+			"buck":
+				player_vel = right * side * 9.5 - fwd * 2.0
+				player_stun_t = maxf(player_stun_t, 0.55)
+				shake_amt = minf(shake_amt + 0.18, 0.30)
+				_damage_player(Species.damage_taken(player_species, 4.0), host["pos"])
+				_show_toast("Bucked off!")
+			"exhausted":
+				player_vel = right * side * 3.5
+				player_stun_t = maxf(player_stun_t, 1.0)
+				sprint_lockout = true
+				_show_toast("Stamina gone — you fall off, exhausted!")
+			"host_dead":
+				player_vel = right * side * 4.0
+				_show_toast("Your host goes down!")
+
+## Host buck attempt against the latched player. force=true for tests.
+func _latch_buck_attempt(force: bool = false) -> bool:
+	if not latch_active or latch_target.is_empty():
+		return false
+	var host := latch_target
+	host["buck_shake_t"] = 0.55
+	host["anim_override"] = "attack"
+	host["anim_override_t"] = 0.55
+	_spawn_puff(host["pos"], Color(0.85, 0.75, 0.55, 0.42), 1.4)
+	stamina = maxf(0.0, stamina - float(_latch_params()["latch_buck_drain"]))
+	var hst: Dictionary = Species.get_species(host["species"])
+	var chance := float(_latch_params()["latch_buck_chance"]) \
+		+ float(_latch_params()["latch_buck_rise"]) * latch_age \
+		+ float(hst.get("buck_bonus", 0.0))
+	if force or rng.randf() < clampf(chance, 0.0, 0.65):
+		_detach_player_latch("buck")
+		return true
+	_show_toast("The %s bucks — hold on!" % hst["name"])
+	return false
+
+func _pin_player_to_host() -> void:
+	if not latch_active or latch_target.is_empty():
+		return
+	var host := latch_target
+	player_pos = _flank_pos(host["pos"], float(host["yaw"]), host["species"],
+		float(host["scale"]), latch_side, 1.0)
+	player_y_smooth = player_pos.y
+	player_vel = host["vel"]
+	player_speed_now = (host["vel"] as Vector3).length()
+	var to_host := Vector3(host["pos"].x - player_pos.x, 0, host["pos"].z - player_pos.z)
+	if to_host.length() > 0.01:
+		player_yaw = atan2(-to_host.x, -to_host.z) # facing into the body
+
+func _update_player_latch(delta: float) -> void:
+	if not latch_active:
+		return
+	if latch_target.is_empty() or float(latch_target.get("hp", 0.0)) <= 0.0:
+		_detach_player_latch("host_dead")
+		return
+	latch_age += delta
+	if latch_kind == "compy":
+		latch_t = maxf(0.0, latch_t - delta)
+		if latch_t <= 0.0:
+			_detach_player_latch("jump")
+			return
+	else:
+		# Raptor latch: stamina is the clock (Cat).
+		stamina = maxf(0.0, stamina - float(_latch_params()["latch_drain"]) * delta)
+		latch_dot_t -= delta
+		if latch_dot_t <= 0.0:
+			latch_dot_t = 0.5
+			attack_t = maxf(attack_t, 0.40)
+			attack_clip = "attack"
+			var host := latch_target
+			var dealt := Species.damage_taken(host["species"],
+				float(_latch_params()["latch_dps"]) * 0.5
+				* float(Species.STAGE_DAMAGE_MULT[stage_idx()]))
+			host["hp"] = float(host["hp"]) - dealt
+			_combat_feedback(host["parts"], host["pos"], dealt)
+			if float(host["hp"]) <= 0.0:
+				_detach_player_latch("host_dead")
+				_kill_wild(host)
+				return
+		latch_buck_t -= delta
+		if latch_buck_t <= 0.0:
+			latch_buck_t = float(_latch_params()["latch_buck_interval"])
+			if _latch_buck_attempt():
+				return
+		if stamina <= 0.0:
+			_detach_player_latch("exhausted")
+			return
+	_pin_player_to_host()
+
+## Wild raptor attaches to a larger host (wild dict) or the player.
+func _attach_wild_latch(d: Dictionary, host: Dictionary, on_player: bool) -> void:
+	d["latch_age"] = 0.0
+	d["latch_dot_t"] = 0.45
+	d["latch_buck_t"] = float(_latch_params()["latch_buck_interval"])
+	d["state"] = "latched"
+	if on_player:
+		d["latch_on_player"] = true
+		d["latch_host"] = {}
+		d["latch_side"] = _side_from(d["pos"], player_pos, player_yaw)
+		player_latched_by = d
+		shake_meter = 0.0
+		_show_toast("A raptor latched onto your side! Shake: mash SPRINT / attacks!")
+	else:
+		d["latch_on_player"] = false
+		d["latch_host"] = host
+		d["latch_side"] = _side_from(d["pos"], host["pos"], float(host["yaw"]))
+		host["latched_by"] = int(host.get("latched_by", 0)) + 1
+		if Vector2(host["pos"].x - player_pos.x, host["pos"].z - player_pos.z).length() < 60.0:
+			_show_toast("A raptor latched onto the %s!" % Species.get_species(host["species"])["name"])
+	d["anim_override"] = "attack"
+	d["anim_override_t"] = 0.55
+	_spawn_puff(d["pos"], Color(0.92, 0.82, 0.62, 0.42), 1.2)
+
+func _detach_wild_latch(d: Dictionary, reason: String) -> void:
+	var on_player := bool(d.get("latch_on_player", false))
+	var host: Dictionary = d.get("latch_host", {})
+	var side := float(d.get("latch_side", 1.0))
+	var host_pos: Vector3 = player_pos if on_player else (host["pos"] if not host.is_empty() else d["pos"])
+	var host_yaw := player_yaw if on_player else (float(host["yaw"]) if not host.is_empty() else float(d["yaw"]))
+	if on_player:
+		player_latched_by = {}
+		shake_meter = 0.0
+	elif not host.is_empty():
+		host["latched_by"] = maxi(0, int(host.get("latched_by", 1)) - 1)
+	d["latch_on_player"] = false
+	d["latch_host"] = {}
+	d["latch_cd"] = float(_latch_params()["latch_cd_after"]) if on_player else 12.0
+	var right := Vector3(cos(host_yaw), 0, -sin(host_yaw))
+	match reason:
+		"buck", "shake":
+			d["vel"] = right * side * 9.5
+			d["stun_t"] = maxf(float(d["stun_t"]), 0.55)
+			d["flee_t"] = maxf(float(d["flee_t"]), 3.0)
+			d["hunt_t"] = -8.0
+			if on_player:
+				_show_toast("You shook the raptor off!")
+		"exhausted":
+			d["vel"] = right * side * 3.5
+			d["stun_t"] = maxf(float(d["stun_t"]), 1.0)
+			d["flee_t"] = maxf(float(d["flee_t"]), 4.0)
+			d["hunt_t"] = -8.0
+			if on_player:
+				_show_toast("The raptor's stamina gives out — it falls off!")
+	d["pos"] = host_pos + right * side * 2.2
+	d["pos"].y = height_at(d["pos"].x, d["pos"].z)
+	_place(d["parts"], d["pos"], float(d["yaw"]), float(d["scale"]))
+
+## Host-player shake progress: attack mash + sprint hold.
+func _player_shake(amount: float) -> void:
+	if player_latched_by.is_empty():
+		return
+	shake_meter += amount
+	var need := float(P().get("shake_need", 3.0))
+	if shake_meter >= need:
+		_detach_wild_latch(player_latched_by, "shake")
+
+## Tick a latched wild raptor. Returns true if handled (skip AI).
+func _update_wild_latch(d: Dictionary, delta: float) -> bool:
+	var on_player := bool(d.get("latch_on_player", false))
+	var host: Dictionary = d.get("latch_host", {})
+	if not on_player and host.is_empty():
+		return false
+	if float(d["hp"]) <= 0.0 or float(d["flee_t"]) > 0.0:
+		_detach_wild_latch(d, "buck")
+		return true
+	if on_player and (dead_t > 0.0 or not started):
+		_detach_wild_latch(d, "buck")
+		return true
+	if not on_player and float(host.get("hp", 0.0)) <= 0.0:
+		_detach_wild_latch(d, "exhausted")
+		return true
+	d["latch_age"] = float(d["latch_age"]) + delta
+	d["stamina"] = maxf(0.0, float(d["stamina"]) - float(_latch_params()["latch_drain"]) * delta)
+	var host_pos: Vector3 = player_pos if on_player else host["pos"]
+	var host_yaw := player_yaw if on_player else float(host["yaw"])
+	var host_species := player_species if on_player else String(host["species"])
+	var host_scale := player_scale() if on_player else float(host["scale"])
+	# Bite DoT ticks.
+	d["latch_dot_t"] = float(d["latch_dot_t"]) - delta
+	if float(d["latch_dot_t"]) <= 0.0:
+		d["latch_dot_t"] = 0.5
+		d["anim_override"] = "attack"
+		d["anim_override_t"] = 0.45
+		var dealt := Species.damage_taken(host_species, float(_latch_params()["latch_dps"]) * 0.5)
+		if on_player:
+			_damage_player(dealt, d["pos"])
+		else:
+			host["hp"] = float(host["hp"]) - dealt
+			_combat_feedback(host["parts"], host["pos"], dealt)
+	# Host bucks: rising chance; player host also shakes actively.
+	d["latch_buck_t"] = float(d["latch_buck_t"]) - delta
+	if float(d["latch_buck_t"]) <= 0.0:
+		d["latch_buck_t"] = float(_latch_params()["latch_buck_interval"])
+		if on_player:
+			shake_meter += 0.55 # auto-buck progress even if passive
+			shake_amt = minf(shake_amt + 0.10, 0.28)
+			if shake_meter >= float(P().get("shake_need", 3.0)):
+				_detach_wild_latch(d, "shake")
+				return true
+			_show_toast("Shake! Mash SPRINT / attacks!")
+		else:
+			host["buck_shake_t"] = 0.55
+			host["anim_override"] = "attack"
+			host["anim_override_t"] = 0.55
+			d["stamina"] = maxf(0.0, float(d["stamina"]) - float(_latch_params()["latch_buck_drain"]))
+			var hst: Dictionary = Species.get_species(host_species)
+			var chance := float(_latch_params()["latch_buck_chance"]) \
+				+ float(_latch_params()["latch_buck_rise"]) * float(d["latch_age"]) \
+				+ float(hst.get("buck_bonus", 0.0))
+			if rng.randf() < clampf(chance, 0.0, 0.65):
+				_detach_wild_latch(d, "buck")
+				return true
+	if float(d["stamina"]) <= 0.0:
+		_detach_wild_latch(d, "exhausted")
+		return true
+	# Pin to flank, facing into the body.
+	d["pos"] = _flank_pos(host_pos, host_yaw, host_species, host_scale, float(d["latch_side"]), 1.0)
+	d["vel"] = player_vel if on_player else host["vel"]
+	d["speed_now"] = (d["vel"] as Vector3).length()
+	var to_host := Vector3(host_pos.x - d["pos"].x, 0, host_pos.z - d["pos"].z)
+	if to_host.length() > 0.01:
+		d["yaw"] = atan2(-to_host.x, -to_host.z)
+	d["state"] = "latched"
+	_place(d["parts"], d["pos"], float(d["yaw"]), float(d["scale"]))
+	if d["parts"].get("anim") != null:
+		DinoModel.update_anim(d["parts"], float(d["speed_now"]), delta,
+			Vector2(player_pos.x - d["pos"].x, player_pos.z - d["pos"].z).length(), "attack")
 	return true
 
 ## Legacy entry point (keyboard Space/F, old debug calls): default bite.
@@ -1498,6 +1830,16 @@ func _kill_wild(d: Dictionary) -> void:
 	d["latch_t"] = 0.0
 	d["startle_t"] = 0.0
 	d["hunt_t"] = 0.0
+	if bool(d.get("latch_on_player", false)):
+		player_latched_by = {}
+		shake_meter = 0.0
+	if not (d.get("latch_host", {}) as Dictionary).is_empty():
+		var lh: Dictionary = d["latch_host"]
+		lh["latched_by"] = maxi(0, int(lh.get("latched_by", 1)) - 1)
+	d["latch_host"] = {}
+	d["latch_on_player"] = false
+	d["latched_by"] = 0
+	d["latch_cd"] = 0.0
 	d["state"] = "graze"
 	_place(d["parts"], p, float(d["yaw"]), float(d["scale"]))
 
@@ -1637,7 +1979,7 @@ func debug_state() -> Dictionary:
 		"started": started, "player_pos": player_pos, "hp": hp, "hunger": hunger,
 		"thirst": thirst, "growth": growth, "stage": stage_name(),
 		"wild_total": wild.size(), "counts": counts, "ferns": ferns.size(),
-		"day": day, "day_t": day_t, "version": "0.6.1",
+		"day": day, "day_t": day_t, "version": "0.6.2",
 		"player_species": player_species, "selected_species": selected_species,
 		"diet": P()["diet"], "meats": meats.size(),
 		"hp_max": hp_max(), "hunger_cap": hunger_cap(), "thirst_cap": thirst_cap(),
@@ -1699,6 +2041,129 @@ func debug_combat_checks() -> Dictionary:
 		and bool(r["hitstop_set"]) and bool(r["shake_set"]) \
 		and bool(r["flash_set"]) and bool(r["dmg_dir_set"]) \
 		and bool(r["buffer_queued"]) and bool(r["buffer_fired"])
+	return r
+
+
+## Verification v0.6.2: raptor pounce-latch. Player latch onto trike
+## (attach/offset/drain/DoT/jump-off), buck-off, stamina-out, compy
+## pin (no latch), wild raptor latched on player + shake-off.
+func debug_latch_checks() -> Dictionary:
+	var r := {}
+	var sane := true
+	var params := _latch_params()
+	r["params"] = {"drain": params["latch_drain"], "dps": params["latch_dps"],
+		"buck_interval": params["latch_buck_interval"]}
+	# --- Player raptor latches a trike ---
+	debug_start_as("raptor")
+	growth = 200.0 # adult
+	var trike: Dictionary = {}
+	var compy: Dictionary = {}
+	for d in wild:
+		if d["species"] == "trike" and trike.is_empty():
+			trike = d
+		if d["species"] == "compy" and compy.is_empty():
+			compy = d
+	var facing := Vector3(-sin(player_yaw), 0, -cos(player_yaw))
+	trike["pos"] = player_pos + facing * 4.0
+	trike["pos"].y = height_at(trike["pos"].x, trike["pos"].z)
+	trike["yaw"] = player_yaw
+	trike["hp"] = float(Species.get_species("trike")["hp"])
+	attack_cds = [0.0, 0.0, 0.0]
+	attack_lock_t = 0.0
+	stamina = stamina_pool()
+	var fired := try_attack(1)
+	r["pounce_fired"] = fired
+	r["latched"] = latch_active and latch_target == trike and latch_kind == "raptor"
+	_pin_player_to_host()
+	var flank_d := Vector2(player_pos.x - trike["pos"].x, player_pos.z - trike["pos"].z).length()
+	r["flank_dist"] = flank_d
+	r["flank_ok"] = flank_d > 0.8 and flank_d < 2.6 and player_pos.y > float(trike["pos"].y)
+	# Drain + DoT over 1s of latch ticks (buck timer pushed out).
+	latch_buck_t = 99.0
+	var stam0 := stamina
+	var hp0 := float(trike["hp"])
+	_update_player_latch(0.5)
+	_update_player_latch(0.5)
+	r["stam_drained_1s"] = stam0 - stamina
+	r["drain_ok"] = absf((stam0 - stamina) - float(params["latch_drain"])) < 0.6
+	r["dot_dealt_1s"] = hp0 - float(trike["hp"])
+	r["dot_ok"] = (hp0 - float(trike["hp"])) > 1.5 # armour-reduced trike DoT
+	# Jump off via attack button.
+	var jumped := try_attack(1)
+	r["jump_off"] = jumped and not latch_active
+	# --- Buck off ---
+	trike["pos"] = player_pos + Vector3(-sin(player_yaw), 0, -cos(player_yaw)) * 4.0
+	_attach_player_latch(trike, "raptor")
+	stamina = stamina_pool()
+	var bucked := _latch_buck_attempt(true)
+	r["buck_off"] = bucked and not latch_active and player_stun_t > 0.0
+	player_stun_t = 0.0
+	# --- Stamina out ---
+	_attach_player_latch(trike, "raptor")
+	stamina = 2.0
+	latch_buck_t = 99.0
+	_update_player_latch(0.5)
+	r["exhausted_off"] = not latch_active and sprint_lockout and player_stun_t > 0.0
+	player_stun_t = 0.0
+	sprint_lockout = false
+	# --- Compy prey: pin, no latch ---
+	compy["pos"] = player_pos + Vector3(-sin(player_yaw), 0, -cos(player_yaw)) * 3.0
+	compy["pos"].y = height_at(compy["pos"].x, compy["pos"].z)
+	compy["hp"] = float(Species.get_species("compy")["hp"])
+	attack_cds = [0.0, 0.0, 0.0]
+	attack_lock_t = 0.0
+	stamina = stamina_pool()
+	try_attack(1)
+	r["compy_no_latch"] = not latch_active
+	# --- Wild raptor latched on Para player + shake-off ---
+	debug_start_as("para")
+	growth = 200.0
+	var raptor: Dictionary = {}
+	for d in wild:
+		if d["species"] == "raptor":
+			raptor = d
+			break
+	raptor["pos"] = player_pos + Vector3(2.0, 0, 0)
+	raptor["stamina"] = float(Species.get_species("raptor")["stamina_pool"])
+	_attach_wild_latch(raptor, {}, true)
+	r["wild_latched_on_player"] = not player_latched_by.is_empty()
+	var php0 := hp
+	raptor["latch_buck_t"] = 99.0
+	_update_wild_latch(raptor, 0.5)
+	_update_wild_latch(raptor, 0.5)
+	r["player_dot_taken"] = php0 - hp
+	r["player_dot_ok"] = hp < php0
+	r["wild_flank_ok"] = Vector2(raptor["pos"].x - player_pos.x,
+		raptor["pos"].z - player_pos.z).length() < 2.6
+	# Mash attacks to shake off (need 3.0 as para).
+	attack_cds = [0.0, 0.0, 0.0]
+	attack_lock_t = 0.0
+	stamina = stamina_pool()
+	try_attack(0)
+	attack_cds = [0.0, 0.0, 0.0]
+	attack_lock_t = 0.0
+	try_attack(0)
+	attack_cds = [0.0, 0.0, 0.0]
+	attack_lock_t = 0.0
+	try_attack(0)
+	r["shake_off"] = player_latched_by.is_empty() and float(raptor["latch_cd"]) > 0.0
+	# Balance: one full latch cannot solo a trike; para hatchling at risk.
+	var max_latch_s := (float(Species.get_species("raptor")["stamina_pool"]) - float(params["stamina"])) / float(params["latch_drain"])
+	var trike_total := Species.damage_taken("trike", float(params["damage"])) + Species.damage_taken("trike", float(params["latch_dps"]) * max_latch_s)
+	var para_hatch_total := Species.damage_taken("para", float(params["damage"])) + Species.damage_taken("para", float(params["latch_dps"]) * max_latch_s)
+	r["balance"] = {"max_latch_s": max_latch_s, "trike_total_one_latch": trike_total,
+		"trike_hp": float(Species.get_species("trike")["hp"]),
+		"para_hatchling_total": para_hatch_total,
+		"para_hatchling_hp": float(Species.get_species("para")["hp"]) * 0.70}
+	sane = sane and bool(r["latched"]) and bool(r["flank_ok"]) and bool(r["drain_ok"]) \
+		and bool(r["dot_ok"]) and bool(r["jump_off"]) and bool(r["buck_off"]) \
+		and bool(r["exhausted_off"]) and bool(r["compy_no_latch"]) \
+		and bool(r["wild_latched_on_player"]) and bool(r["player_dot_ok"]) \
+		and bool(r["wild_flank_ok"]) and bool(r["shake_off"]) \
+		and trike_total < float(Species.get_species("trike")["hp"]) * 0.25 \
+		and para_hatch_total > float(Species.get_species("para")["hp"]) * 0.70 * 0.55
+	r["sane"] = sane
+	debug_start_as("para")
 	return r
 
 ## Verification v0.6.1: raptor speed + trike herd defence.
@@ -2324,6 +2789,8 @@ func debug_attack_checks() -> Dictionary:
 			player_stun_t = 0.0
 			latch_target = {}
 			latch_t = 0.0
+			latch_active = false
+			latch_kind = ""
 			# Reset target in front, full HP, no effects.
 			target["pos"] = player_pos + facing * 3.0
 			target["pos"].y = height_at(target["pos"].x, target["pos"].z)
@@ -2806,17 +3273,14 @@ func _update_player(delta: float) -> void:
 	if player_bleed_t > 0.0:
 		player_bleed_t = maxf(0.0, player_bleed_t - delta)
 		hp = maxf(0.0, hp - player_bleed_dps * delta)
-	# Compy latch: ride the target while it lasts; steering hard or
-	# screeching breaks off (escape tool vs big dinos).
-	if latch_t > 0.0 and not latch_target.is_empty():
-		latch_t = maxf(0.0, latch_t - delta)
-		var lt: Vector3 = latch_target["pos"]
-		player_pos.x = lt.x
-		player_pos.z = lt.z
-		player_vel = latch_target["vel"]
-		if latch_t <= 0.0:
-			latch_target = {}
-			player_vel += Vector3(-sin(player_yaw), 0, -cos(player_yaw)) * -6.0 # spring off
+	# v0.6.2 latch: compy timed ride / raptor flank latch (stamina
+	# drain, DoT, host buck). Steering suspended while attached.
+	_update_player_latch(delta)
+	# Host-player shake decay + sprint-hold shaking.
+	if not player_latched_by.is_empty():
+		shake_meter = maxf(0.0, shake_meter - delta * 0.30)
+		if (overlay != null and bool(overlay.sprint_held)) or Input.is_key_pressed(KEY_SHIFT):
+			_player_shake(delta * 1.7)
 	if dead_t > 0.0:
 		dead_t -= delta
 		player_vel = Vector3.ZERO
@@ -2857,10 +3321,12 @@ func _update_player(delta: float) -> void:
 	var pst := P()
 	var base_speed := float(pst["top_speed"]) * float(Species.STAGE_SPEED_MULT[stage_idx()])
 	var mag := shape_input_mag(clampf(input.length(), 0.0, 1.0))
-	if player_stun_t > 0.0 or latch_t > 0.0:
+	if player_stun_t > 0.0 or latch_active:
 		mag = 0.0 # pinned / latched: no steering until it ends
 	elif player_slow_t > 0.0:
 		mag *= player_slow_mult
+	if not player_latched_by.is_empty():
+		mag *= 0.72 # raptor drag on the host
 	var want_sprint: bool = ((overlay != null and bool(overlay.sprint_held)) or Input.is_key_pressed(KEY_SHIFT)) and mag > 0.05
 	if stamina <= 0.5:
 		sprint_lockout = true
@@ -2916,9 +3382,13 @@ func _update_player(delta: float) -> void:
 		player_pos.x *= k
 		player_pos.z *= k
 	player_speed_now = player_vel.length()
+	if latch_active:
+		_pin_player_to_host() # flank lock wins over integration
 	# Gait phase from distance travelled / stride length (no foot-sliding)
 	player_phase += player_speed_now * delta * (2.5 / maxf(stage_s, 0.4))
 	var target_y := maxf(height_at(player_pos.x, player_pos.z), WATER_Y - 0.55)
+	if latch_active:
+		target_y = player_pos.y # flank height, set by _pin_player_to_host
 	if absf(target_y - player_y_smooth) > 2.5:
 		player_y_smooth = target_y
 	else:
@@ -2965,7 +3435,11 @@ func _update_player(delta: float) -> void:
 					sense_warning = "Raptor near the herd!" if player_species == "trike" else "You hear a raptor close by!"
 				elif rd < float(pst["sight"]):
 					sense_warning = "Raptor scent on the wind…"
-	if _near_water(player_pos):
+	if latch_active and latch_kind == "raptor":
+		prompt = "LATCHED! Stamina draining — POUNCE = JUMP OFF"
+	elif not player_latched_by.is_empty():
+		prompt = "Raptor latched on! Shake: mash SPRINT / attacks!"
+	elif _near_water(player_pos):
 		prompt = "Tap DRINK"
 	elif is_carnivore():
 		prompt = "Tap MEAT" if _nearest_meat_dist() < 4.6 else "Hunt: BITE prey for meat"
@@ -2990,7 +3464,7 @@ func _update_stats(delta: float) -> void:
 	var pst := P()
 	hunger = maxf(0.0, hunger - delta * float(pst["hunger_drain"]))
 	thirst = maxf(0.0, thirst - delta * float(pst["thirst_drain"]))
-	if sprint_amt < 0.15:
+	if sprint_amt < 0.15 and not latch_active:
 		stamina = minf(stamina_pool(), stamina + delta *
 			(float(pst["stamina_regen_idle"]) if player_speed_now < 1.0 else float(pst["stamina_regen_move"])))
 	if hunger <= 0.0 or thirst <= 0.0:
@@ -3016,6 +3490,10 @@ func _respawn() -> void:
 	player_bleed_t = 0.0
 	latch_target = {}
 	latch_t = 0.0
+	latch_active = false
+	latch_kind = ""
+	player_latched_by = {}
+	shake_meter = 0.0
 	player_pos = Vector3(24, 0, 30)
 	player_pos.y = height_at(player_pos.x, player_pos.z)
 	player_y_smooth = player_pos.y
@@ -3036,9 +3514,10 @@ func _raptor_would_hunt_player(raptor_hunger_frac: float) -> bool:
 	if not started or dead_t > 0.0:
 		return false
 	match player_species:
-		"para": return stage_idx() <= 2
+		"para": return stage_idx() <= 2 or raptor_hunger_frac > 0.80
 		"compy": return true
-		"trike": return raptor_hunger_frac > 0.82 and stage_idx() <= 1
+		"trike": return raptor_hunger_frac > 0.82 and stage_idx() <= 1 \
+			or raptor_hunger_frac > 0.68 # latch attempt on a tank
 		_: return false
 
 ## Does this wild prey species flee the player at this distance?
@@ -3150,6 +3629,8 @@ func _update_wild(delta: float) -> void:
 		d["atk1_cd"] = maxf(0.0, float(d["atk1_cd"]) - delta)
 		d["atk2_cd"] = maxf(0.0, float(d["atk2_cd"]) - delta)
 		d["flee_t"] = maxf(0.0, float(d["flee_t"]) - delta)
+		d["latch_cd"] = maxf(0.0, float(d.get("latch_cd", 0.0)) - delta)
+		d["buck_shake_t"] = maxf(0.0, float(d.get("buck_shake_t", 0.0)) - delta)
 		d["stun_t"] = maxf(0.0, float(d["stun_t"]) - delta)
 		d["startle_t"] = maxf(0.0, float(d["startle_t"]) - delta)
 		d["slow_t"] = maxf(0.0, float(d["slow_t"]) - delta)
@@ -3183,6 +3664,8 @@ func _update_wild(delta: float) -> void:
 		var speed := 0.0
 		var graze_target := 0.0
 
+		if species == "raptor" and _update_wild_latch(d, delta):
+			continue # latched to a flank: AI suspended
 		if species == "raptor":
 			_update_raptor(d, delta, night, dist_player)
 			continue
@@ -3261,6 +3744,8 @@ func _update_wild(delta: float) -> void:
 					o["flee_t"] = 4.0
 					o["hunt_t"] = -8.0
 			if player_species == "raptor" and started and dead_t <= 0.0 and dist_player < float(stomp["range"]):
+				if latch_active and latch_target == d:
+					_detach_player_latch("buck") # stomp shakes the latch loose
 				_damage_player(Species.damage_taken("raptor", float(stomp["damage"])), pos)
 				player_vel += Vector3(player_pos.x - pos.x, 0, player_pos.z - pos.z).normalized() * float(stomp["knockback"])
 				_apply_effect_player(stomp)
@@ -3298,7 +3783,8 @@ func _update_wild(delta: float) -> void:
 			d["vel"] = Vector3(leap_away.x, 0, leap_away.y) * 13.0
 		# Trike herd defence vs a raptor PLAYER in horn range.
 		if species == "trike" and player_species == "raptor" and started \
-				and dead_t <= 0.0 and dist_player < 4.6 and float(d["atk_cd"]) <= 0.0:
+				and dead_t <= 0.0 and dist_player < 4.6 and float(d["atk_cd"]) <= 0.0 \
+				and not latch_active: # latched: buck attempts instead of gore
 			d["atk_cd"] = float(hst["attack_cd"])
 			var gore_p := _wild_use_attack(d, 1)
 			_damage_player(Species.damage_taken("raptor", float(gore_p["damage"])), pos)
@@ -3416,6 +3902,7 @@ func _update_raptor(d: Dictionary, delta: float, night: bool, dist_player: float
 	var prey_pos := Vector3.INF
 	var prey_d := 1e9
 	var prey_is_player := false
+	var prey_host: Dictionary = {}
 	if dist_player < aggro_r and _raptor_would_hunt_player(hunger_frac):
 		prey_pos = player_pos
 		prey_d = dist_player
@@ -3427,6 +3914,15 @@ func _update_raptor(d: Dictionary, delta: float, night: bool, dist_player: float
 				if dd < prey_d:
 					prey_d = dd
 					prey_pos = o["pos"]
+		# Starving raptor with no small prey: latch onto a trike flank.
+		if prey_d >= aggro_r and hunger_frac > 0.72 and float(d.get("latch_cd", 0.0)) <= 0.0:
+			for o in wild:
+				if o["species"] == "trike" and int(o.get("latched_by", 0)) == 0:
+					var dd2 := Vector2(o["pos"].x - pos.x, o["pos"].z - pos.z).length()
+					if dd2 < prey_d and dd2 < aggro_r * 0.75:
+						prey_d = dd2
+						prey_pos = o["pos"]
+						prey_host = o
 	if float(d["flee_t"]) > 0.0 or float(d["startle_t"]) > 0.0 or float(d["hp"]) < float(rst["hp"]) * float(rst["flee_threshold"]):
 		# Gored/kicked off or badly hurt: break away and recover.
 		d["state"] = "flee"
@@ -3476,12 +3972,19 @@ func _update_raptor(d: Dictionary, delta: float, night: bool, dist_player: float
 				var leap_dir := Vector2(prey_pos.x - pos.x, prey_pos.z - pos.z).normalized()
 				d["vel"] = Vector3(leap_dir.x, 0, leap_dir.y) * float(pounce["dash"])
 				if prey_is_player:
-					_show_toast("A raptor pounces!")
 					# Lands if the player doesn't change line: damage
 					# scaled by how close the leap starts (fairness).
 					var land := clampf(1.15 - prey_d / 10.5 * 0.5, 0.55, 1.0)
 					_damage_player(Species.damage_taken(player_species, float(pounce["damage"]) * land), pos)
-					_apply_effect_player(pounce)
+					if _is_larger_host(player_species) and player_latched_by.is_empty() \
+							and float(d.get("latch_cd", 0.0)) <= 0.0 and dead_t <= 0.0:
+						_attach_wild_latch(d, {}, true) # flank latch (v0.6.2)
+					else:
+						_show_toast("A raptor pounces!")
+						_apply_effect_player(pounce)
+				elif not prey_host.is_empty():
+					prey_host["hp"] = float(prey_host["hp"]) - Species.damage_taken("trike", float(pounce["damage"]))
+					_attach_wild_latch(d, prey_host, false)
 				else:
 					_kill_prey(prey_pos)
 					d["hunger"] = float(rst["hunger_cap"])
@@ -3492,7 +3995,7 @@ func _update_raptor(d: Dictionary, delta: float, night: bool, dist_player: float
 				_damage_player(Species.damage_taken(player_species, float(slash["damage"])), pos)
 				_apply_effect_player(slash)
 				_show_toast("A raptor slashed you — you're bleeding!")
-			elif prey_d < 2.6 and float(d["bite_cd"]) <= 0.0:
+			elif prey_d < 2.6 and float(d["bite_cd"]) <= 0.0 and prey_host.is_empty():
 				d["bite_cd"] = float(rst["attack_cd"])
 				d["anim_override"] = "attack"
 				d["anim_override_t"] = 0.85
@@ -3555,6 +4058,8 @@ func _move_dino(d: Dictionary, desired: Vector3, speed: float, graze_target: flo
 	var want_vel := desired * speed + sep * 2.2
 	if float(d["slow_t"]) > 0.0:
 		want_vel *= float(d["slow_mult"])
+	if int(d.get("latched_by", 0)) > 0:
+		want_vel *= 0.78 # raptor drag on the host
 	if float(d["stun_t"]) > 0.0:
 		want_vel = Vector3.ZERO # stunned/knocked down: no steering
 	var ground_h := height_at(pos.x, pos.z)
