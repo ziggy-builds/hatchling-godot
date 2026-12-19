@@ -17,11 +17,17 @@ extends RefCounted
 
 const STAGE_SPEED_MULT := [0.68, 0.84, 1.0, 1.12] # Hatchling..Elder
 const STAGE_HP_MULT := [0.70, 0.85, 1.0, 1.15]
+const STAGE_DAMAGE_MULT := [0.75, 0.90, 1.0, 1.15]
+## Selection-screen order (v0.5.0: all four playable).
+const ORDER := ["para", "trike", "compy", "raptor"]
 
 const TABLE := {
 	"para": {
 		"name": "Parasaurolophus",
-		"role": "Balanced runner — that's you",
+		"role": "Balanced runner",
+		"diet": "Herbivore", "difficulty": "Balanced", "attack_name": "Kick",
+		"trait": "Para: keen senses · deep stamina · thirsty",
+		"player_scale": 1.0, "meat_nutrition": 0.0,
 		"strengths": "Keen senses, deep stamina, strong swimmer, grows fast",
 		"weaknesses": "Weak kick, thin hide, gets thirsty fast",
 		# locomotion
@@ -32,7 +38,7 @@ const TABLE := {
 		"wade_mult": 0.85, "swim_mult": 0.55,
 		# body
 		"hp": 100.0, "damage": 6.0, "armour": 0.05, "mass": 2500.0,
-		"radius": 0.55, "size_scale": 1.0, "attack_cd": 0.9,
+		"radius": 0.55, "size_scale": 1.0, "attack_cd": 0.65,
 		# metabolism
 		"hunger_cap": 100.0, "thirst_cap": 100.0,
 		"hunger_drain": 0.55, "thirst_drain": 0.80,
@@ -45,6 +51,9 @@ const TABLE := {
 	"trike": {
 		"name": "Triceratops",
 		"role": "Armoured herd tank",
+		"diet": "Herbivore", "difficulty": "Easy defence", "attack_name": "Gore",
+		"trait": "Trike: armour · herd defence · huge appetite",
+		"player_scale": 1.05, "meat_nutrition": 0.0,
 		"strengths": "Huge HP, thick armour, horn gore, defends the herd",
 		"weaknesses": "Slow, turns like a truck, enormous appetite, poor swimmer",
 		"top_speed": 5.4, "sprint_mult": 1.35, "accel": 8.0, "decel": 10.0,
@@ -64,6 +73,9 @@ const TABLE := {
 	"compy": {
 		"name": "Compsognathus",
 		"role": "Tiny zigzag snack",
+		"diet": "Herbivore", "difficulty": "Hard · fragile", "attack_name": "Nip",
+		"trait": "Compy: zigzag · flock · eat constantly",
+		"player_scale": 0.72, "meat_nutrition": 0.0,
 		"strengths": "Fastest launch and turn in the valley, hard to catch, alert at night",
 		"weaknesses": "Fragile, harmless bite, tiny stomach — must eat constantly",
 		"top_speed": 6.2, "sprint_mult": 1.45, "accel": 22.0, "decel": 24.0,
@@ -72,7 +84,7 @@ const TABLE := {
 		"stamina_regen_idle": 16.0, "stamina_regen_move": 9.0,
 		"wade_mult": 0.75, "swim_mult": 0.40,
 		"hp": 35.0, "damage": 1.0, "armour": 0.0, "mass": 3.0,
-		"radius": 0.25, "size_scale": 1.0, "attack_cd": 0.6,
+		"radius": 0.25, "size_scale": 1.0, "attack_cd": 0.45,
 		"hunger_cap": 40.0, "thirst_cap": 35.0,
 		"hunger_drain": 0.38, "thirst_drain": 0.30,
 		"growth_rate": 1.8, "fern_nutrition": 12.0,
@@ -83,6 +95,9 @@ const TABLE := {
 	"raptor": {
 		"name": "Utahraptor",
 		"role": "Burst-speed night hunter",
+		"diet": "Carnivore", "difficulty": "Predator", "attack_name": "Bite",
+		"trait": "Raptor: smell prey · burst hunt · always hungry",
+		"player_scale": 0.92, "meat_nutrition": 42.0,
 		"strengths": "Fastest sprint, savage bite, tracks prey by smell, bolder at night",
 		"weaknesses": "Low endurance — outlast the burst; fragile; always hungry; hates deep water",
 		"top_speed": 7.0, "sprint_mult": 1.50, "accel": 18.0, "decel": 20.0,
@@ -91,7 +106,7 @@ const TABLE := {
 		"stamina_regen_idle": 10.0, "stamina_regen_move": 4.0,
 		"wade_mult": 0.70, "swim_mult": 0.35,
 		"hp": 90.0, "damage": 11.0, "armour": 0.10, "mass": 70.0,
-		"radius": 0.45, "size_scale": 1.0, "attack_cd": 1.1,
+		"radius": 0.45, "size_scale": 1.0, "attack_cd": 0.90,
 		"hunger_cap": 90.0, "thirst_cap": 70.0,
 		"hunger_drain": 0.95, "thirst_drain": 0.60,
 		"growth_rate": 0.9, "fern_nutrition": 0.0,
@@ -105,7 +120,7 @@ static func get_species(id: String) -> Dictionary:
 	return TABLE[id]
 
 static func ids() -> Array:
-	return TABLE.keys()
+	return ORDER.duplicate()
 
 ## Sprint top speed (m/s) for a species at a size/stage multiplier.
 static func sprint_top(id: String, scale_mult: float = 1.0) -> float:

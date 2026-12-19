@@ -1,7 +1,10 @@
 extends Node3D
-## HATCHLING — Godot 3D (v0.4.2). Jurassic-valley rebuild of the 2D M1 slice.
-## Same scope: grow through 4 stages, eat/drink, trike herd + compy prey +
-## raptor hunters, day/night. Para/Trike/Raptor: Quaternius CC0 rigged
+## HATCHLING — Godot 3D (v0.5.0). Jurassic-valley rebuild of the 2D M1 slice.
+## v0.5.0 (Cat: "Add a dinosaur selection screen making all 4 species
+## playable"): Para/Trike/Compy/Raptor all playable from a selection
+## screen, fully data-driven from species.gd — diet (ferns vs meat
+## carcasses), attack, senses, herd/flock/pack behaviour and ecosystem
+## relations all follow the chosen species. Para/Trike/Raptor: Quaternius CC0 rigged
 ## models (see CREDITS.md); compy procedural; factory kept as fallback.
 
 const DinoFactory := preload("res://scripts/dino_factory.gd")
@@ -25,10 +28,14 @@ var toast := ""
 var toast_t := 0.0
 var prompt := ""
 
-# Player state
+# Player state (v0.5.0: species chosen on the selection screen;
+# selected_species is the title-screen pick, player_species is live)
+var selected_species := "para"
+var player_species := "para"
 var player_pos := Vector3(24, 0, 30)
 var player_yaw := 2.6
 var player_parts: Dictionary = {}
+var player_model_cache: Dictionary = {} # species -> parts, prebuilt; select toggles visibility (freeing GLBs at runtime trips dummy-renderer material errors headless)
 var player_phase := 0.0
 var player_speed_now := 0.0
 var player_vel := Vector3.ZERO # v0.2.4: real velocity w/ accel curves
@@ -41,7 +48,7 @@ var hp := 70.0 # hatchling: para hp 100 * STAGE_HP_MULT[0]
 var hunger := 82.0
 var thirst := 82.0
 var stamina := 120.0 # para stamina_pool
-var sense_warning := "" # keen para senses: raptor heard/smelled nearby
+var sense_warning := "" # species senses: threat heard / prey smelled
 var growth := 0.0 # 0..300 across stages
 var graze_amt := 0.0
 var dead_t := 0.0
@@ -75,6 +82,9 @@ var sky_mat: ProceduralSkyMaterial
 var ferns: Array = [] # {pos:Vector3, amount:float, idx:int}
 var fern_mm: MultiMesh
 var wild: Array = [] # dino dicts
+var meats: Array = [] # carcasses {pos, amount, species, node, t} (v0.5.0 raptor diet)
+var wild_model_pool: Dictionary = {} # species -> hidden parts, reused on rebalance
+var meat_pool: Array = [] # hidden carcass nodes, reused
 var overlay: Control
 var water_mat: ShaderMaterial # v0.4.1 depth-faded shoreline water
 var water_mi: MeshInstance3D # lake mesh, for shore verification
@@ -83,9 +93,16 @@ var colliders: Array = [] # {x,z,r} trunk/rock circles for slide collision
 var terrain_mi: MeshInstance3D
 var time_alive := 0.0
 
-## Player species row (Parasaurolophus) from the stat table.
+## Player species row from the stat table (v0.5.0: chosen species).
 func P() -> Dictionary:
-	return Species.get_species("para")
+	return Species.get_species(player_species)
+
+func is_carnivore() -> bool:
+	return String(P()["diet"]) == "Carnivore"
+
+## Player model scale: growth stage x species body size (compy stays tiny).
+func player_scale() -> float:
+	return STAGE_SCALE[stage_idx()] * float(P()["player_scale"])
 
 func hp_max() -> float:
 	return float(P()["hp"]) * float(Species.STAGE_HP_MULT[stage_idx()])
@@ -198,7 +215,7 @@ func height_at(x: float, z: float) -> float:
 
 func _ready() -> void:
 	rng.seed = 20261219
-	_load_look_sens()
+	_load_settings()
 	_build_environment()
 	_build_terrain()
 	_build_water()
@@ -218,9 +235,61 @@ func _ready() -> void:
 	_update_sun()
 	_update_camera(0.0)
 
+## Title-screen pick (v0.5.0): swap the preview model standing in the
+## valley behind the cards, remember the choice across sessions.
+func select_species(id: String) -> void:
+	if started or not Species.TABLE.has(id):
+		return
+	selected_species = id
+	_set_player_species(id)
+	_place_title_preview()
+	var cfg := ConfigFile.new()
+	cfg.load("user://settings.cfg")
+	cfg.set_value("player", "species", id)
+	cfg.save("user://settings.cfg")
+
+func _place_title_preview() -> void:
+	player_pos = Vector3(0, 0, -30)
+	player_pos.y = height_at(player_pos.x, player_pos.z)
+	player_y_smooth = player_pos.y
+	player_yaw = 2.6
+	_place(player_parts, player_pos, player_yaw, player_scale())
+
 func start_game() -> void:
+	_set_player_species(selected_species)
+	_rebalance_wild()
+	_reset_player()
 	started = true
-	_show_toast("Day 1 — eat ferns to grow")
+	if is_carnivore():
+		_show_toast("Day 1 — hunt compys, eat meat to grow")
+	else:
+		_show_toast("Day 1 — eat ferns to grow")
+
+## Debug/verification: start (or restart) as a species immediately.
+func debug_start_as(id: String) -> Dictionary:
+	selected_species = id
+	started = false
+	start_game()
+	return debug_state()
+
+func _reset_player() -> void:
+	growth = 0.0
+	hp = hp_max()
+	hunger = hunger_cap() * 0.82
+	thirst = thirst_cap() * 0.82
+	stamina = stamina_pool()
+	dead_t = 0.0
+	bite_cd = 0.0
+	attack_t = 0.0
+	eat_cd = 0.0
+	player_pos = Vector3(24, 0, 30)
+	player_pos.y = height_at(player_pos.x, player_pos.z)
+	player_y_smooth = player_pos.y
+	player_vel = Vector3.ZERO
+	sprint_amt = 0.0
+	cam_focus_init = false
+	_place(player_parts, player_pos, player_yaw, player_scale())
+	_update_camera(0.0)
 
 func _show_toast(s: String) -> void:
 	toast = s
@@ -887,11 +956,36 @@ func _build_mountains() -> void:
 
 # ---------------------------------------------------------------- creatures
 func _spawn_player() -> void:
-	player_parts = DinoModel.build("para")
-	add_child(player_parts["root"])
-	player_pos.y = height_at(player_pos.x, player_pos.z)
-	player_y_smooth = player_pos.y
-	_place(player_parts, player_pos, player_yaw, STAGE_SCALE[0])
+	# Prebuild all four player models; selection toggles visibility.
+	for id in Species.ORDER:
+		var parts := DinoModel.build(id)
+		(parts["root"] as Node3D).visible = id == selected_species
+		add_child(parts["root"])
+		player_model_cache[id] = parts
+	player_species = selected_species
+	player_parts = player_model_cache[player_species]
+	_reset_player_stats_only()
+	_place_title_preview()
+
+func _reset_player_stats_only() -> void:
+	growth = 0.0
+	hp = hp_max()
+	hunger = hunger_cap() * 0.82
+	thirst = thirst_cap() * 0.82
+	stamina = stamina_pool()
+
+## Swap the player model to a species (selection preview / start).
+func _set_player_species(id: String) -> void:
+	player_species = id
+	if player_model_cache.has(id):
+		for key in player_model_cache:
+			(player_model_cache[key]["root"] as Node3D).visible = key == id
+		player_parts = player_model_cache[id]
+	else:
+		player_parts = DinoModel.build(id)
+		add_child(player_parts["root"])
+		player_model_cache[id] = player_parts
+	_reset_player_stats_only()
 
 func _place(parts: Dictionary, pos: Vector3, yaw: float, scl: float) -> void:
 	var root: Node3D = parts["root"]
@@ -899,23 +993,54 @@ func _place(parts: Dictionary, pos: Vector3, yaw: float, scl: float) -> void:
 	root.rotation.y = yaw
 	root.scale = Vector3.ONE * scl * float(parts.get("base_scale", 1.0))
 
+## Wild composition per player species (v0.5.0): total stays 32 and
+## the player's own kind is always present (herd/flock/pack mates);
+## predator pressure rises when the player is tanky or tiny.
+func wild_counts_for(id: String) -> Dictionary:
+	match id:
+		"trike": return {"trike": 10, "compy": 15, "raptor": 7}
+		"compy": return {"trike": 12, "compy": 13, "raptor": 7}
+		"raptor": return {"trike": 12, "compy": 16, "raptor": 4}
+		_: return {"trike": 12, "compy": 15, "raptor": 5}
+
 func _spawn_wild() -> void:
-	# Triceratops: two herds
+	_spawn_wild_counts(wild_counts_for(player_species))
+
+func _rebalance_wild() -> void:
+	# Pool models instead of freeing: freeing GLB roots at runtime trips
+	# dummy-renderer material errors headless (and churns on device).
+	for d in wild:
+		var parts: Dictionary = d["parts"]
+		(parts["root"] as Node3D).visible = false
+		if not wild_model_pool.has(d["species"]):
+			wild_model_pool[d["species"]] = []
+		wild_model_pool[d["species"]].append(parts)
+	wild.clear()
+	_spawn_wild_counts(wild_counts_for(player_species))
+
+func _spawn_wild_counts(counts: Dictionary) -> void:
+	# Triceratops in two herds, compys scattered, raptors far out.
+	var trikes := int(counts["trike"])
 	for herd in 2:
 		var centre := _scatter_pos(50, 130, 18)
-		for i in 6:
+		for i in int(trikes / 2.0) if herd == 0 else trikes - int(trikes / 2.0):
 			_add_wild("trike", centre + Vector3(rng.randf_range(-16, 16), 0, rng.randf_range(-16, 16)), rng.randf_range(0.75, 1.12))
-	for i in 15:
+	for i in int(counts["compy"]):
 		_add_wild("compy", _scatter_pos(25, 170, 8), rng.randf_range(0.8, 1.15))
-	for i in 5:
+	for i in int(counts["raptor"]):
 		_add_wild("raptor", _scatter_pos(90, 180, 20), rng.randf_range(0.9, 1.08))
 
 func _add_wild(species: String, pos: Vector3, scl: float) -> void:
 	var st: Dictionary = Species.get_species(species)
 	scl *= float(st["size_scale"])
 	pos.y = height_at(pos.x, pos.z)
-	var parts := DinoModel.build(species, species != "compy")
-	add_child(parts["root"])
+	var parts: Dictionary
+	if wild_model_pool.has(species) and not (wild_model_pool[species] as Array).is_empty():
+		parts = (wild_model_pool[species] as Array).pop_back()
+		(parts["root"] as Node3D).visible = true
+	else:
+		parts = DinoModel.build(species, species != "compy")
+		add_child(parts["root"])
 	var d := {
 		"species": species, "parts": parts, "pos": pos, "yaw": rng.randf() * TAU,
 		"scale": scl, "state": "graze", "state_t": rng.randf_range(1, 4),
@@ -946,12 +1071,16 @@ static func camera_params(vp: Vector2) -> Dictionary:
 func _camera_params() -> Dictionary:
 	return camera_params(get_viewport().get_visible_rect().size)
 
-## Persisted LOOK sensitivity multiplier (user://settings.cfg).
-func _load_look_sens() -> void:
+## Persisted settings (user://settings.cfg): LOOK sensitivity (v0.3.5)
+## and last-picked species (v0.5.0).
+func _load_settings() -> void:
 	var cfg := ConfigFile.new()
 	if cfg.load("user://settings.cfg") == OK:
 		look_sens = clampf(float(cfg.get_value("controls", "look_sensitivity", 1.0)),
 			LOOK_SENS_MIN, LOOK_SENS_MAX)
+		var sp := String(cfg.get_value("player", "species", "para"))
+		if Species.TABLE.has(sp):
+			selected_species = sp
 
 func adjust_look_sens(steps: int) -> void:
 	look_sens = clampf(snappedf(look_sens + 0.1 * float(steps), 0.1),
@@ -993,7 +1122,11 @@ func input_move_yaw(input: Vector2) -> float:
 	return cam_yaw - atan2(input.x, -input.y)
 
 func eat_label() -> String:
-	return "DRINK" if _near_water(player_pos) else "EAT"
+	if _near_water(player_pos):
+		return "DRINK"
+	if is_carnivore():
+		return "MEAT" if _nearest_meat_dist() < 4.6 else "HUNT"
+	return "EAT"
 
 func _near_water(pos: Vector3) -> bool:
 	var ld := Vector2(pos.x - LAKE_C.x, pos.z - LAKE_C.z).length()
@@ -1002,24 +1135,27 @@ func _near_water(pos: Vector3) -> bool:
 func _in_deep_water(pos: Vector3) -> bool:
 	return height_at(pos.x, pos.z) < -0.7
 
-const BITE_COOLDOWN := 0.65
 const BITE_RANGE := 4.0
 
-func bite_cd_frac() -> float:
-	return clampf(bite_cd / BITE_COOLDOWN, 0.0, 1.0)
+func bite_cooldown() -> float:
+	return float(P()["attack_cd"])
 
-## BITE button (v0.3.3): the player's attack. Para damage from the species
-## table, mass knockback, attack clip, hard cooldown. Works while moving,
-## orbiting and sprinting (multi-touch role "bite" in overlay). EAT is
-## eating only now — the old kick-overload on EAT is gone.
+func bite_cd_frac() -> float:
+	return clampf(bite_cd / bite_cooldown(), 0.0, 1.0)
+
+## Attack button (v0.3.3 BITE; v0.5.0 species attack): para kick, trike
+## gore, compy nip, raptor bite — damage/knockback/cooldown all from
+## the species table, scaled by growth stage. A kill leaves a meat
+## carcass. Works while moving/orbiting/sprinting (multi-touch).
 func try_bite() -> bool:
 	if not started or dead_t > 0.0 or bite_cd > 0.0:
 		return false
-	bite_cd = BITE_COOLDOWN
+	bite_cd = bite_cooldown()
 	attack_t = 0.55
 	var facing := Vector2(-sin(player_yaw), -cos(player_yaw))
+	var reach := BITE_RANGE + float(P()["radius"])
 	var best: Dictionary = {}
-	var best_d := BITE_RANGE
+	var best_d := reach
 	for d in wild:
 		var to := Vector2(d["pos"].x - player_pos.x, d["pos"].z - player_pos.z)
 		var dist := to.length()
@@ -1029,16 +1165,88 @@ func try_bite() -> bool:
 	if best.is_empty():
 		return true # whiff: clip + cooldown still apply, no spam
 	var tst: Dictionary = Species.get_species(best["species"])
-	best["hp"] = float(best["hp"]) - Species.damage_taken(best["species"], float(P()["damage"]))
+	var dmg := float(P()["damage"]) * float(Species.STAGE_DAMAGE_MULT[stage_idx()])
+	best["hp"] = float(best["hp"]) - Species.damage_taken(best["species"], dmg)
 	var away := Vector3(best["pos"].x - player_pos.x, 0, best["pos"].z - player_pos.z)
 	away = away.normalized() if away.length() > 0.01 else Vector3(-sin(player_yaw), 0, -cos(player_yaw))
 	# Mass knockback, capped so a compy doesn't leave the valley.
 	var kb := clampf(float(P()["mass"]) / float(tst["mass"]) * 0.22, 1.2, 14.0)
 	best["vel"] = away * kb
-	if best["species"] in ["raptor", "compy"]:
-		best["flee_t"] = 2.5
-	_show_toast("You bit the %s!" % tst["name"])
+	if float(best["hp"]) <= 0.0:
+		_show_toast("You killed the %s!" % tst["name"])
+		_kill_wild(best)
+	else:
+		if best["species"] in ["raptor", "compy"]:
+			best["flee_t"] = 2.5
+		_show_toast("Your %s hit the %s!" % [String(P()["attack_name"]).to_lower(), tst["name"]])
 	return true
+
+## A wild dino dies: meat carcass where it fell, individual respawns
+## far away at full stats so the ecosystem total holds (v0.5.0).
+func _kill_wild(d: Dictionary) -> void:
+	_spawn_meat(d["pos"], String(d["species"]))
+	var st: Dictionary = Species.get_species(d["species"])
+	var p := _scatter_pos(120, 185, 10)
+	d["pos"] = p
+	d["target"] = p
+	d["hp"] = float(st["hp"])
+	d["hunger"] = float(st["hunger_cap"]) * 0.8
+	d["thirst"] = float(st["thirst_cap"]) * 0.8
+	d["stamina"] = float(st["stamina_pool"])
+	d["vel"] = Vector3.ZERO
+	d["flee_t"] = 0.0
+	d["hunt_t"] = 0.0
+	d["state"] = "graze"
+	_place(d["parts"], p, float(d["yaw"]), float(d["scale"]))
+
+const MEAT_AMOUNT := {"compy": 38.0, "para": 75.0, "trike": 115.0, "raptor": 55.0}
+
+func _spawn_meat(pos: Vector3, species: String) -> void:
+	if not meat_pool.is_empty():
+		var pooled: MeshInstance3D = meat_pool.pop_back()
+		var p_amount := float(MEAT_AMOUNT.get(species, 40.0))
+		var p_scl := clampf(p_amount / 38.0, 0.8, 2.2)
+		pooled.visible = true
+		pooled.scale = Vector3(1.5, 0.55, 1.1) * p_scl
+		pooled.position = Vector3(pos.x, height_at(pos.x, pos.z) + 0.22 * p_scl, pos.z)
+		meats.append({"pos": pooled.position, "amount": p_amount, "species": species,
+			"node": pooled, "t": 150.0, "scl": p_scl})
+		return
+	var mi := MeshInstance3D.new()
+	var sm := SphereMesh.new()
+	sm.radius = 0.5
+	sm.height = 1.0
+	sm.radial_segments = 12
+	sm.rings = 6
+	mi.mesh = sm
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = Color(0.42, 0.13, 0.11)
+	mat.roughness = 0.65
+	mi.material_override = mat
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	var amount := float(MEAT_AMOUNT.get(species, 40.0))
+	var scl := clampf(amount / 38.0, 0.8, 2.2)
+	mi.scale = Vector3(1.5, 0.55, 1.1) * scl
+	mi.position = Vector3(pos.x, height_at(pos.x, pos.z) + 0.22 * scl, pos.z)
+	add_child(mi)
+	meats.append({"pos": mi.position, "amount": amount, "species": species,
+		"node": mi, "t": 150.0, "scl": scl})
+
+func _nearest_meat() -> Dictionary:
+	var best: Dictionary = {}
+	var best_d := 1e9
+	for m in meats:
+		var d := Vector2(m["pos"].x - player_pos.x, m["pos"].z - player_pos.z).length()
+		if d < best_d:
+			best_d = d
+			best = m
+	return best
+
+func _nearest_meat_dist() -> float:
+	var m := _nearest_meat()
+	if m.is_empty():
+		return 1e9
+	return Vector2(m["pos"].x - player_pos.x, m["pos"].z - player_pos.z).length()
 
 func try_eat_drink() -> void:
 	if not started or dead_t > 0.0 or eat_cd > 0.0:
@@ -1048,6 +1256,14 @@ func try_eat_drink() -> void:
 		thirst = thirst_cap()
 		graze_amt = 1.0
 		_show_toast("Drinking…")
+		return
+	if is_carnivore():
+		# Raptor diet (v0.5.0): meat from kills only, never ferns.
+		var meat := _nearest_meat()
+		if meat.is_empty() or _nearest_meat_dist() >= 4.6:
+			_show_toast("No meat — hunt! BITE a compy")
+			return
+		_eat_meat(meat)
 		return
 	var best: Dictionary = {}
 	var best_d := 4.6
@@ -1063,19 +1279,43 @@ func try_eat_drink() -> void:
 		return
 	_eat_fern(best)
 
+func _gain_growth(amount: float) -> void:
+	var before := stage_idx()
+	growth = minf(300.0, growth + amount)
+	if stage_idx() > before:
+		_show_toast("You grew into a %s!" % stage_name())
+		hp = minf(hp_max(), hp + 25.0)
+
+func _eat_meat(meat: Dictionary) -> void:
+	var bite := minf(float(meat["amount"]), float(P()["meat_nutrition"]))
+	meat["amount"] = float(meat["amount"]) - bite
+	hunger = minf(hunger_cap(), hunger + bite)
+	graze_amt = 1.0
+	_gain_growth(24.0 * float(P()["growth_rate"]))
+	if float(meat["amount"]) <= 0.5:
+		(meat["node"] as Node3D).visible = false
+		meat_pool.append(meat["node"])
+		meats.erase(meat)
+		_show_toast("Carcass picked clean")
+	else:
+		var k := clampf(float(meat["amount"]) / 38.0, 0.5, 2.2)
+		(meat["node"] as Node3D).scale = Vector3(1.5, 0.55, 1.1) * k
+		_show_toast("Feeding…")
+
 func _eat_fern(f: Dictionary) -> void:
 	f["amount"] = maxf(0.0, float(f["amount"]) - 0.55)
 	_fern_transform(int(f["idx"]))
 	hunger = minf(hunger_cap(), hunger + float(P()["fern_nutrition"]))
 	graze_amt = 1.0
-	var before := stage_idx()
-	growth = minf(300.0, growth + 22.0 * float(P()["growth_rate"]))
-	if stage_idx() > before:
-		_show_toast("You grew into a %s!" % stage_name())
-		hp = minf(hp_max(), hp + 25.0)
+	_gain_growth(22.0 * float(P()["growth_rate"]))
 
 func debug_force_eat() -> void:
-	# Verification helper: eat the nearest fern through the real eat path.
+	# Verification helper: eat through the real diet path (fern or meat).
+	if is_carnivore():
+		if meats.is_empty():
+			_spawn_meat(player_pos + Vector3(1.5, 0, 0), "compy")
+		_eat_meat(_nearest_meat())
+		return
 	var best: Dictionary = {}
 	var best_d := 1e9
 	for f in ferns:
@@ -1095,7 +1335,9 @@ func debug_state() -> Dictionary:
 		"started": started, "player_pos": player_pos, "hp": hp, "hunger": hunger,
 		"thirst": thirst, "growth": growth, "stage": stage_name(),
 		"wild_total": wild.size(), "counts": counts, "ferns": ferns.size(),
-		"day": day, "day_t": day_t, "version": "0.4.2",
+		"day": day, "day_t": day_t, "version": "0.5.0",
+		"player_species": player_species, "selected_species": selected_species,
+		"diet": P()["diet"], "meats": meats.size(),
 		"hp_max": hp_max(), "hunger_cap": hunger_cap(), "thirst_cap": thirst_cap(),
 		"stamina": stamina, "stamina_pool": stamina_pool(),
 		"bite_cd": bite_cd, "attack_t": attack_t,
@@ -1152,7 +1394,7 @@ func debug_checks() -> Dictionary:
 		"trees_checked": tree_debug.size(), "trees_floating": floating,
 		"worst_trunk_gap_m": worst, "fog_density": env.environment.fog_density,
 		"ambient_energy": env.environment.ambient_light_energy,
-		"cam_dist": cam_dist, "stage_scale": STAGE_SCALE[stage_idx()]}
+		"cam_dist": cam_dist, "stage_scale": player_scale()}
 
 ## Verification: v0.4.0 terrain — mesh vertices match height_at,
 ## splat weights sane, shoreline crossing, slope budget, spawn safe.
@@ -1326,9 +1568,12 @@ func debug_dino_checks() -> Dictionary:
 	for pair in [[0.0, "", "idle"], [2.0, "", "walk"], [8.0, "", "run"],
 			[0.0, "attack", "attack"], [0.0, "death", "death"]]:
 		DinoModel.update_anim(player_parts, float(pair[0]), 0.016, 0.0, String(pair[1]))
-		transitions[pair[2]] = {"current": player_parts["current"],
-			"playing": (player_parts["anim"] as AnimationPlayer).current_animation,
-			"speed_scale": (player_parts["anim"] as AnimationPlayer).speed_scale}
+		if player_parts.get("anim") != null:
+			transitions[pair[2]] = {"current": player_parts["current"],
+				"playing": (player_parts["anim"] as AnimationPlayer).current_animation,
+				"speed_scale": (player_parts["anim"] as AnimationPlayer).speed_scale}
+		else:
+			transitions[pair[2]] = {"current": "procedural", "playing": "", "speed_scale": 1.0}
 	DinoModel.update_anim(player_parts, 0.0, 0.016, 0.0) # back to idle
 	# Raptor attack override wiring
 	var raptor_ok := false
@@ -1434,6 +1679,92 @@ func debug_species_checks() -> Dictionary:
 		"player": {"hp_max": hp_max(), "hunger_cap": hunger_cap(),
 			"thirst_cap": thirst_cap(), "stamina_pool": stamina_pool()},
 	}
+
+## Verification: playable species + selection (v0.5.0). Starts as each
+## species through the real start path, asserts stats/model/diet,
+## eat path per diet, AI relations, wild composition; balance sims;
+## restores Para started at spawn for the rest of the suite.
+func debug_playable_checks() -> Dictionary:
+	var out := {}
+	var sane := true
+	for id in Species.ORDER:
+		var st: Dictionary = Species.get_species(id)
+		debug_start_as(id)
+		var counts := {}
+		for d in wild:
+			counts[d["species"]] = int(counts.get(d["species"], 0)) + 1
+		# Diet eat path: herbivores eat a fern, raptor eats meat and
+		# refuses ferns (fern amount untouched by a raptor eat attempt).
+		hunger = hunger_cap() * 0.4
+		var hunger0 := hunger
+		var growth0 := growth
+		var fern_amt0 := -1.0
+		if is_carnivore():
+			var f0: Dictionary = ferns[0]
+			f0["amount"] = 1.0
+			fern_amt0 = 1.0
+			player_pos = f0["pos"] + Vector3(1.0, 0, 0)
+			eat_cd = 0.0
+			try_eat_drink() # at a fern: must NOT eat it
+			sane = sane and float(f0["amount"]) == fern_amt0
+			player_pos = Vector3(24, height_at(24, 30), 30)
+		debug_force_eat()
+		var ate := hunger > hunger0 and growth > growth0
+		# Attack: cooldown from table, clip/cooldown engage.
+		bite_cd = 0.0
+		var bit := try_bite()
+		var cd_ok := absf(bite_cd - float(st["attack_cd"])) < 0.001
+		out[id] = {
+			"player_species": player_species, "model_species": player_parts["species"],
+			"procedural": player_parts["procedural"], "diet": st["diet"],
+			"difficulty": st["difficulty"], "attack": st["attack_name"],
+			"hp_max": hp_max(), "hunger_cap": hunger_cap(),
+			"thirst_cap": thirst_cap(), "stamina_pool": stamina_pool(),
+			"player_scale": player_scale(), "wild_total": wild.size(),
+			"counts": counts, "ate_diet_food": ate, "bite_ok": bit and cd_ok,
+			"eat_label": eat_label(),
+		}
+		sane = sane and player_species == id and String(player_parts["species"]) == id
+		sane = sane and wild.size() == 32 and ate and bit and cd_ok
+		sane = sane and absf(hp_max() - float(st["hp"]) * float(Species.STAGE_HP_MULT[0])) < 0.01
+	# AI relations per player species.
+	var rel := {}
+	debug_start_as("para")
+	rel["raptor_hunts_para"] = _raptor_would_hunt_player(0.5)
+	rel["compy_flees_para_adult"] = false
+	growth = 200.0
+	rel["compy_flees_para_adult"] = _prey_flees_player("compy", 8.0)
+	debug_start_as("trike")
+	rel["raptor_avoids_trike"] = not _raptor_would_hunt_player(0.5)
+	rel["raptor_desperate_vs_young_trike"] = _raptor_would_hunt_player(0.95)
+	rel["compy_flees_trike"] = _prey_flees_player("compy", 8.0)
+	debug_start_as("compy")
+	rel["raptor_hunts_compy"] = _raptor_would_hunt_player(0.5)
+	debug_start_as("raptor")
+	rel["raptor_never_hunts_raptor"] = not _raptor_would_hunt_player(0.95)
+	rel["prey_flees_raptor"] = _prey_flees_player("compy", 20.0) and _prey_flees_player("trike", 20.0)
+	out["relations"] = rel
+	for k in rel:
+		sane = sane and bool(rel[k])
+	# Balance sanity from the real table (1D chase sim).
+	var t := Species.TABLE
+	out["balance"] = {
+		"raptor_player_catches_compy_14m": _chase_sim("raptor", "compy", 1.0, 14.0, 0.94),
+		"compy_player_escapes_30m_zigzag": _chase_sim("raptor", "compy", 1.0, 30.0, 0.88),
+		"trike_hatchling_bites_to_kill": ceilf(float(t["trike"]["hp"]) * float(Species.STAGE_HP_MULT[0])
+			/ Species.damage_taken("trike", float(t["raptor"]["damage"]))),
+		"trike_gores_to_kill_raptor": ceilf(float(t["raptor"]["hp"])
+			/ Species.damage_taken("raptor", float(t["trike"]["damage"]))),
+		"para_hatchling_18m": _chase_sim("raptor", "para", float(Species.STAGE_SPEED_MULT[0]), 18.0),
+		"para_adult_25m": _chase_sim("raptor", "para", 1.0, 25.0),
+	}
+	sane = sane and bool(out["balance"]["raptor_player_catches_compy_14m"]["caught"])
+	sane = sane and not bool(out["balance"]["compy_player_escapes_30m_zigzag"]["caught"])
+	sane = sane and float(out["balance"]["trike_hatchling_bites_to_kill"]) >= 20.0
+	out["sane"] = sane
+	# Restore the canonical Para run for downstream checks.
+	debug_start_as("para")
+	return out
 
 ## Verification: true multi-touch + responsiveness (v0.3.3). Synthetic
 ## touch events are injected through overlay._input — the exact handlers
@@ -1553,7 +1884,7 @@ func debug_multitouch_checks() -> Dictionary:
 		wild[i]["hp"] = wild_save[i][0]
 		wild[i]["vel"] = wild_save[i][1]
 		wild[i]["flee_t"] = wild_save[i][2]
-	_place(player_parts, player_pos, player_yaw, STAGE_SCALE[stage_idx()])
+	_place(player_parts, player_pos, player_yaw, player_scale())
 	r["sim_viewport"] = vp
 	get_tree().root.size = old_size
 	return r
@@ -1704,6 +2035,18 @@ func _process(delta: float) -> void:
 		_update_stats(delta)
 	_update_wild(delta)
 	_update_camera(delta)
+	# Carcasses decay; title preview model idles behind the cards.
+	for m in meats.duplicate():
+		m["t"] = float(m["t"]) - delta
+		if float(m["t"]) <= 0.0:
+			(m["node"] as Node3D).visible = false
+			meat_pool.append(m["node"])
+			meats.erase(m)
+	if not started and not player_parts.is_empty():
+		if player_parts.get("anim") != null:
+			DinoModel.update_anim(player_parts, 0.0, delta, 0.0)
+		else:
+			DinoFactory.animate(player_parts, 0.0, 0.0, 0.25, time_alive)
 	# Fern regrowth
 	for f in ferns:
 		if float(f["amount"]) < 1.0:
@@ -1731,8 +2074,11 @@ func _update_player(delta: float) -> void:
 		dead_t -= delta
 		player_vel = Vector3.ZERO
 		player_speed_now = 0.0
-		_place(player_parts, player_pos, player_yaw, STAGE_SCALE[stage_idx()])
-		DinoModel.update_anim(player_parts, 0.0, delta, 0.0, "death")
+		_place(player_parts, player_pos, player_yaw, player_scale())
+		if player_parts.get("anim") != null:
+			DinoModel.update_anim(player_parts, 0.0, delta, 0.0, "death")
+		else:
+			DinoFactory.animate(player_parts, player_phase, 0.0, 1.0, time_alive)
 		if dead_t <= 0.0:
 			_respawn()
 		return
@@ -1754,7 +2100,7 @@ func _update_player(delta: float) -> void:
 		try_eat_drink()
 	if Input.is_key_pressed(KEY_SPACE) or Input.is_key_pressed(KEY_F):
 		try_bite()
-	var stage_s: float = STAGE_SCALE[stage_idx()]
+	var stage_s: float = player_scale()
 	var pst := P()
 	var base_speed := float(pst["top_speed"]) * float(Species.STAGE_SPEED_MULT[stage_idx()])
 	var mag := shape_input_mag(clampf(input.length(), 0.0, 1.0))
@@ -1782,7 +2128,7 @@ func _update_player(delta: float) -> void:
 		# Water drag: shallow wading, deep swim-slow + stamina drain
 		var ground_h := height_at(player_pos.x, player_pos.z)
 		if ground_h < WATER_Y - 0.7:
-			top *= float(pst["swim_mult"]) # para is a strong swimmer
+			top *= float(pst["swim_mult"]) # species swim strength (para best)
 			stamina = maxf(0.0, stamina - delta * 6.0)
 		elif ground_h < WATER_Y + 0.12:
 			top *= float(pst["wade_mult"])
@@ -1797,7 +2143,7 @@ func _update_player(delta: float) -> void:
 	else:
 		player_lean = lerpf(player_lean, 0.0, damp_k(6.0, delta))
 	# Acceleration curves: brisk launch, firm stop, no ice
-	var accel := (float(pst["accel"]) if desired.length() > player_vel.length() else float(pst["decel"])) / stage_s
+	var accel := (float(pst["accel"]) if desired.length() > player_vel.length() else float(pst["decel"])) / maxf(stage_s, 0.55)
 	var prev_speed := player_vel.length()
 	player_vel = player_vel.move_toward(desired, accel * delta)
 	player_pitch = lerpf(player_pitch, clampf((player_vel.length() - prev_speed) / maxf(delta, 0.001) * -0.006, -0.10, 0.08), damp_k(5.0, delta))
@@ -1814,7 +2160,7 @@ func _update_player(delta: float) -> void:
 		player_pos.z *= k
 	player_speed_now = player_vel.length()
 	# Gait phase from distance travelled / stride length (no foot-sliding)
-	player_phase += player_speed_now * delta * (2.5 / stage_s)
+	player_phase += player_speed_now * delta * (2.5 / maxf(stage_s, 0.4))
 	var target_y := maxf(height_at(player_pos.x, player_pos.z), WATER_Y - 0.55)
 	if absf(target_y - player_y_smooth) > 2.5:
 		player_y_smooth = target_y
@@ -1822,19 +2168,39 @@ func _update_player(delta: float) -> void:
 		player_y_smooth = lerpf(player_y_smooth, target_y, damp_k(16.0, delta))
 	player_pos.y = player_y_smooth
 	graze_amt = maxf(0.0, graze_amt - delta * 0.8)
-	_place(player_parts, player_pos, player_yaw, stage_s)
-	DinoModel.update_anim(player_parts, player_speed_now, delta, 0.0, "attack" if attack_t > 0.0 else "")
-	# Keen para senses: hear/smell raptors before you see them.
+	_place(player_parts, player_pos, player_yaw, player_scale())
+	if player_parts.get("anim") != null:
+		DinoModel.update_anim(player_parts, player_speed_now, delta, 0.0, "attack" if attack_t > 0.0 else "")
+	else: # procedural compy player: code gait like wild compys
+		DinoFactory.animate(player_parts, player_phase,
+			clampf(player_speed_now / 9.0, 0.0, 1.0), graze_amt,
+			time_alive + player_phase, player_lean, player_pitch)
+	# Species senses (v0.5.0): prey hears/smells raptors, trike watches
+	# the herd, raptor smells prey.
 	sense_warning = ""
-	for wd in wild:
-		if wd["species"] == "raptor":
-			var rd := Vector2(wd["pos"].x - player_pos.x, wd["pos"].z - player_pos.z).length()
-			if rd < float(pst["hearing"]):
-				sense_warning = "You hear a raptor close by!"
-			elif rd < float(pst["sight"]):
-				sense_warning = "Raptor scent on the wind…"
+	if player_species == "raptor":
+		var prey_name := ""
+		var prey_d := 1e9
+		for wd in wild:
+			if wd["species"] in ["compy", "trike"]:
+				var rd := Vector2(wd["pos"].x - player_pos.x, wd["pos"].z - player_pos.z).length()
+				if rd < prey_d:
+					prey_d = rd
+					prey_name = String(Species.get_species(wd["species"])["name"])
+		if prey_d < float(pst["smell"]):
+			sense_warning = "Prey scent: %s nearby" % prey_name
+	else:
+		for wd in wild:
+			if wd["species"] == "raptor":
+				var rd := Vector2(wd["pos"].x - player_pos.x, wd["pos"].z - player_pos.z).length()
+				if rd < float(pst["hearing"]):
+					sense_warning = "Raptor near the herd!" if player_species == "trike" else "You hear a raptor close by!"
+				elif rd < float(pst["sight"]):
+					sense_warning = "Raptor scent on the wind…"
 	if _near_water(player_pos):
 		prompt = "Tap DRINK"
+	elif is_carnivore():
+		prompt = "Tap MEAT" if _nearest_meat_dist() < 4.6 else "Hunt: BITE prey for meat"
 	elif _nearest_fern_dist() < 4.6:
 		prompt = "Tap EAT"
 	else:
@@ -1855,7 +2221,7 @@ func _update_stats(delta: float) -> void:
 		return
 	var pst := P()
 	hunger = maxf(0.0, hunger - delta * float(pst["hunger_drain"]))
-	thirst = maxf(0.0, thirst - delta * float(pst["thirst_drain"])) # para thirsts fast
+	thirst = maxf(0.0, thirst - delta * float(pst["thirst_drain"]))
 	if sprint_amt < 0.15:
 		stamina = minf(stamina_pool(), stamina + delta *
 			(float(pst["stamina_regen_idle"]) if player_speed_now < 1.0 else float(pst["stamina_regen_move"])))
@@ -1881,16 +2247,40 @@ func _respawn() -> void:
 	player_vel = Vector3.ZERO
 	sprint_amt = 0.0
 	cam_focus_init = false
-	_place(player_parts, player_pos, player_yaw, STAGE_SCALE[stage_idx()])
+	_place(player_parts, player_pos, player_yaw, player_scale())
 	_update_camera(0.0) # snap: never lerp the camera through terrain
-	_show_toast("Day %d — a new %s" % [day, stage_name()])
+	_show_toast("Day %d — a new %s %s" % [day, stage_name(), P()["name"]])
 
 func _is_night() -> bool:
 	return day_t < 0.24 or day_t > 0.78
 
+## Ecosystem relations (v0.5.0): wild AI reads the player's species.
+## Raptors hunt para/compy players, avoid trike players unless starving
+## and the trike is young, never hunt a raptor player (pack mates).
+func _raptor_would_hunt_player(raptor_hunger_frac: float) -> bool:
+	if not started or dead_t > 0.0:
+		return false
+	match player_species:
+		"para": return stage_idx() <= 2
+		"compy": return true
+		"trike": return raptor_hunger_frac > 0.82 and stage_idx() <= 1
+		_: return false
+
+## Does this wild prey species flee the player at this distance?
+func _prey_flees_player(species: String, dist_player: float) -> bool:
+	if not started or dead_t > 0.0:
+		return false
+	if player_species == "raptor":
+		return species in ["compy", "trike"] and dist_player < 34.0
+	if species == "compy" and player_species in ["para", "trike"]:
+		return dist_player < 12.0 and (player_species == "trike" or stage_idx() >= 2)
+	return false
+
 func _update_wild(delta: float) -> void:
 	var night := _is_night()
 	for d in wild:
+		if float(d["hp"]) <= 0.0:
+			_kill_wild(d) # gored/bitten to death: carcass + respawn
 		d["state_t"] = float(d["state_t"]) - delta
 		d["bite_cd"] = maxf(0.0, float(d["bite_cd"]) - delta)
 		d["atk_cd"] = maxf(0.0, float(d["atk_cd"]) - delta)
@@ -1941,7 +2331,16 @@ func _update_wild(delta: float) -> void:
 					if dist_player < 60.0:
 						_show_toast("The Triceratops gored a raptor!")
 					break
-		if started and stage_idx() >= 2 and species == "compy" and dist_player < 12.0:
+		# Trike herd defence vs a raptor PLAYER in horn range.
+		if species == "trike" and player_species == "raptor" and started \
+				and dead_t <= 0.0 and dist_player < 4.6 and float(d["atk_cd"]) <= 0.0:
+			d["atk_cd"] = float(hst["attack_cd"])
+			d["anim_override"] = "attack"
+			d["anim_override_t"] = 0.85
+			hp = maxf(0.0, hp - Species.damage_taken("raptor", float(hst["damage"])))
+			player_vel += Vector3(player_pos.x - pos.x, 0, player_pos.z - pos.z).normalized() * 6.0
+			_show_toast("The Triceratops gored you!")
+		if _prey_flees_player(species, dist_player) and dist_player < threat_d:
 			threat = player_pos
 			threat_d = dist_player
 		if threat_d < flee_r:
@@ -1952,6 +2351,15 @@ func _update_wild(delta: float) -> void:
 			desired = Vector3(away.x, 0, away.y)
 			# Flee at sprint top while stamina lasts, else cruise top.
 			speed = Species.sprint_top(species, float(d["scale"])) if float(d["stamina"]) > 1.0 else float(hst["top_speed"]) * float(d["scale"])
+		elif started and species == player_species and species in ["trike", "compy"] \
+				and dist_player > (20.0 if species == "trike" else 13.0):
+			# Herd/flock mates drift after the player, graze when close.
+			d["state"] = "wander"
+			var to_p2 := Vector2(player_pos.x - pos.x, player_pos.z - pos.z)
+			desired = Vector3(to_p2.normalized().x, 0, to_p2.normalized().y)
+			speed = float(hst["wander_speed"]) * float(d["scale"]) * 1.7
+			if dist_player > 55.0:
+				speed = Species.sprint_top(species, float(d["scale"])) * 0.8
 		elif night and float(hst["night_activity"]) < 0.5:
 			d["state"] = "rest"
 			speed = 0.0
@@ -1996,7 +2404,7 @@ func _update_raptor(d: Dictionary, delta: float, night: bool, dist_player: float
 	var prey_pos := Vector3.INF
 	var prey_d := 1e9
 	var prey_is_player := false
-	if started and dead_t <= 0.0 and dist_player < aggro_r and stage_idx() <= 2:
+	if dist_player < aggro_r and _raptor_would_hunt_player(hunger_frac):
 		prey_pos = player_pos
 		prey_d = dist_player
 		prey_is_player = true
@@ -2046,7 +2454,7 @@ func _update_raptor(d: Dictionary, delta: float, night: bool, dist_player: float
 				d["anim_override"] = "attack"
 				d["anim_override_t"] = 0.85
 				if prey_is_player:
-					hp = maxf(0.0, hp - Species.damage_taken("para", float(rst["damage"])))
+					hp = maxf(0.0, hp - Species.damage_taken(player_species, float(rst["damage"])))
 					var kb := Vector3(player_pos.x - pos.x, 0, player_pos.z - pos.z).normalized()
 					player_vel += kb * float(rst["damage"]) * 0.06 # light predator, small shove
 					_show_toast("A raptor bit you! Run!")
@@ -2056,6 +2464,14 @@ func _update_raptor(d: Dictionary, delta: float, night: bool, dist_player: float
 					d["hunt_t"] = -8.0
 	else:
 		d["hunt_t"] = minf(0.0, float(d["hunt_t"]) + delta)
+		if started and player_species == "raptor" and dist_player > 16.0:
+			# Pack mates lope after a raptor player between hunts.
+			d["state"] = "prowl"
+			var to_pp := Vector2(player_pos.x - pos.x, player_pos.z - pos.z)
+			desired = Vector3(to_pp.normalized().x, 0, to_pp.normalized().y)
+			speed = float(rst["wander_speed"]) * float(d["scale"]) * 1.8
+			_move_dino(d, desired, speed, 0.0, delta)
+			return
 		if float(d["state_t"]) <= 0.0:
 			d["state"] = "prowl"
 			d["state_t"] = rng.randf_range(3, 7)
@@ -2072,9 +2488,7 @@ func _update_raptor(d: Dictionary, delta: float, night: bool, dist_player: float
 func _kill_prey(at: Vector3) -> void:
 	for o in wild:
 		if o["species"] == "compy" and Vector2(o["pos"].x - at.x, o["pos"].z - at.z).length() < 3.0:
-			var p := _scatter_pos(120, 185, 10)
-			o["pos"] = p
-			o["target"] = p
+			_kill_wild(o) # carcass stays for scavenging / raptor player
 			return
 
 func _move_dino(d: Dictionary, desired: Vector3, speed: float, graze_target: float, delta: float) -> void:
@@ -2189,7 +2603,7 @@ func _update_sun() -> void:
 			sky_mat.sky_horizon_color.lerp(Color(0.26, 0.48, 0.70), 0.45 + dusk_amt * 0.28))
 
 func _update_camera(delta: float) -> void:
-	var stage_s: float = STAGE_SCALE[stage_idx()]
+	var stage_s: float = player_scale()
 	var cp := _camera_params() # v0.3.4: landscape framing
 	var dist_target := (6.5 + stage_s * 5.0) * float(cp["dist_mult"])
 	if delta > 0.0:

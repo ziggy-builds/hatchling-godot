@@ -3,14 +3,49 @@
 Play: https://ziggy-builds.github.io/hatchling-godot/ (open in Chrome on phone; first load downloads the ~32MB engine, then cached)
 
 A 3D Jurassic-valley rebuild of the Hatchling Godot M1 slice — same scope, third-person.
-You are a young Parasaurolophus in a misty valley: eat ferns to grow through 4 stages
-(Hatchling → Juvenile → Adult → Elder), drink at the lake shore, and watch the tree line —
-Utahraptors hunt at dusk. Triceratops herds graze and flee; Compsognathus zigzag away.
+Pick your dinosaur on the selection screen — Parasaurolophus, Triceratops,
+Compsognathus or Utahraptor, all playable — then hatch in a misty valley and grow
+through 4 stages (Hatchling → Juvenile → Adult → Elder). Herbivores eat ferns;
+the raptor hunts prey and eats meat from carcasses. Drink at the lake shore and
+watch the tree line — wild raptors hunt at dusk, trike herds defend their own,
+compys zigzag away, and your own kind (herd/flock/pack) stays close.
 4-minute day/night cycle with dawn gold, dusk orange, and moonlit nights.
 
-Version: v0.4.2
+Version: v0.5.0
 
 ## Changelog
+- v0.5.0 (2026-12-19, Cat: "Add a dinosaur selection screen making
+  all 4 species playable"): title species cards are now the picker —
+  tap a card (landscape 4-across, portrait stacked big rows), selected
+  card gold-highlighted with diet/difficulty/attack from species.gd,
+  preview model idles in the valley behind the cards, PLAY AS <name>
+  starts, last pick persisted in settings. Player is fully
+  data-driven from the species table: stats, model (Quaternius
+  Para/Trike/Raptor, procedural Compy), growth-stage scale (compy
+  stays tiny), HUD trait line, attack button = Kick/Gore/Nip/Bite
+  with species damage (stage-scaled)/knockback/cooldown. Diet:
+  herbivores eat ferns (compy small stomach, frequent); raptor cannot
+  eat ferns — kills leave meat carcasses (compy 38 / trike 115 /
+  raptor 55 nutrition, decay 150s, minimap dots), EAT becomes
+  MEAT/HUNT, prompt + sense warning switch to prey scent. Ecosystem
+  relations follow player species: wild raptors hunt para/compy
+  players, avoid trike players unless starving vs a young trike,
+  never hunt a raptor player (pack mates lope after you); prey flees
+  a raptor player; wild trikes gore a raptor player in horn range;
+  trike herd / compy flock drift after same-species players. Wild
+  composition rebalances per pick, total always 32 (Para 12/15/5,
+  Trike 10/15/7, Compy 12/13/7, Raptor 12/16/4 trike/compy/raptor).
+  Player/wild/meat models are pooled (visibility toggles, no runtime
+  GLB frees). Verified via debug_playable_checks: start as each
+  species through the real path — stats/model/diet/difficulty,
+  diet eat path (raptor refuses ferns, eats meat), attack cooldown
+  from table, wild total 32 with per-pick counts, AI relation flags,
+  balance sims (raptor player catches compy from 14m in ~10.1s;
+  compy player escapes from 30m zigzagging; trike hatchling takes
+  37 raptor bites to kill, 5 gores kill a raptor; para unchanged) —
+  plus full MCP suite, layout geometry both orientations, zero
+  errors. Headless asserts numbers, not pixels — Cat's phone verdict
+  on picker feel and per-species balance.
 - v0.4.2 (2026-12-19, Cat v0.4.1 dusk screenshot 18:24, raptor biting
   player by the river): river read as a wide pink/tan dirt road with
   stripe ripples, raptor solid saturated red, grass tufts neon

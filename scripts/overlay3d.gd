@@ -18,6 +18,11 @@ extends Control
 ## asserts rect geometry at 915x412 / 844x390 / 412x915 / 1280x720 without
 ## needing pixels (debug_layout_checks in main3d.gd).
 ##
+## v0.5.0 selection screen (Cat: all 4 species playable): title cards
+## are the picker — tap a card (big target, role "species"), selected
+## card highlighted, PLAY starts as that species; last pick persisted
+## in main. Cards show diet + difficulty + attack from species.gd.
+##
 ## v0.3.6 control-scheme rework (Cat's landscape screenshot: "buttons are
 ## really small and hard to hit the one needed"): the stacked rectangles
 ## are gone. Classic mobile action cluster under the right thumb — BITE a
@@ -29,7 +34,7 @@ extends Control
 var game: Node = null
 const Species := preload("res://scripts/species.gd")
 const MOUSE_ID := -100
-const VERSION := "v0.4.2"
+const VERSION := "v0.5.0"
 var touches: Dictionary = {} # pointer id -> {role:String, pos:Vector2, origin:Vector2}
 var joy_active := false
 var joy_id := -1
@@ -140,10 +145,10 @@ static func compute_layout(vp: Vector2) -> Dictionary:
 		for i in 4:
 			cards.append(Rect2(margin + i * (card_w + card_gap), card_top, card_w, card_h))
 	else:
-		# Stacked full-width rows (v0.3.3 arrangement, now with panels).
-		var card_y := vp.y * 0.445
+		# Stacked full-width rows, big tap targets (v0.5.0 picker).
+		var card_y := vp.y * 0.415
 		for i in 4:
-			cards.append(Rect2(margin, card_y + i * 58.0, vp.x - 2.0 * margin, 52.0))
+			cards.append(Rect2(margin, card_y + i * 70.0, vp.x - 2.0 * margin, 64.0))
 	return {
 		"vp": vp, "landscape": landscape, "margin": margin, "ui": ui,
 		"bars": bars, "bar_font": 16 if landscape else 16,
@@ -266,7 +271,14 @@ func _press(id: int, pos: Vector2) -> void:
 		role = "look_plus"
 		game.adjust_look_sens(1)
 	elif not game.started:
-		if btn_play.has_point(pos):
+		var picked := ""
+		for i in (L["cards"] as Array).size():
+			if (L["cards"][i] as Rect2).has_point(pos):
+				picked = String(Species.ORDER[i])
+		if picked != "":
+			role = "species"
+			game.select_species(picked)
+		elif btn_play.has_point(pos):
 			role = "play"
 			game.start_game()
 	elif _button_at(pos) == "bite":
@@ -400,40 +412,54 @@ func _draw() -> void:
 		_center_text(vp.x * 0.5, title_y + (30.0 if landscape else 44.0),
 			"Godot 3D  ·  Jurassic Valley", 20 if landscape else 24, Color(0.85, 0.92, 0.80), vp.x)
 		_center_text(vp.x * 0.5, title_y + (54.0 if landscape else vp.y * 0.10),
-			"Hatch. Grow. Survive.  Left thumb: move · Right thumb: camera + buttons",
+			"Choose your dinosaur · Hatch. Grow. Survive.",
 			15 if landscape else 16, Color(0.92, 0.95, 0.88), vp.x)
-		# Species cards (v0.3.2): who is who in the valley, from the table.
-		# Landscape: 4 across with wrapped traits. Portrait: stacked rows.
-		var ids := ["para", "trike", "compy", "raptor"]
+		# Species picker cards (v0.5.0): tap to select; selected card
+		# highlighted with gold border + SELECTED tag. Diet, difficulty
+		# and attack come from the species table.
+		var ids: Array = Species.ORDER
 		for i in 4:
 			var id: String = ids[i]
 			var st: Dictionary = Species.get_species(id)
 			var card: Rect2 = L["cards"][i]
+			var selected: bool = game.selected_species == id
 			var col := Color(0.55, 0.90, 0.55) if id == "para" else (Color(0.95, 0.55, 0.45) if id == "raptor" else Color(0.90, 0.92, 0.85))
-			draw_rect(card, Color(0.02, 0.07, 0.05, 0.62))
-			draw_rect(card, Color(col.r, col.g, col.b, 0.55), false, 1.5)
+			draw_rect(card, Color(0.10, 0.16, 0.08, 0.78) if selected else Color(0.02, 0.07, 0.05, 0.62))
+			draw_rect(card, Color(0.95, 0.80, 0.35) if selected else Color(col.r, col.g, col.b, 0.55),
+				false, 3.5 if selected else 1.5)
 			if landscape:
 				var tx := card.position.x + 9.0
 				var tw := card.size.x - 18.0
 				draw_string(font, Vector2(tx, card.position.y + 24), String(st["name"]),
 					HORIZONTAL_ALIGNMENT_LEFT, tw, 16, col)
-				draw_multiline_string(font, Vector2(tx, card.position.y + 44), String(st["role"]),
+				draw_string(font, Vector2(tx, card.position.y + 42),
+					"%s · %s" % [st["diet"], st["difficulty"]],
+					HORIZONTAL_ALIGNMENT_LEFT, tw, 12, Color(0.95, 0.85, 0.55))
+				draw_multiline_string(font, Vector2(tx, card.position.y + 60), String(st["role"]),
 					HORIZONTAL_ALIGNMENT_LEFT, tw, 12, 2, Color(0.88, 0.92, 0.84))
-				draw_multiline_string(font, Vector2(tx, card.position.y + 80), "+ " + String(st["strengths"]),
+				draw_multiline_string(font, Vector2(tx, card.position.y + 94), "+ " + String(st["strengths"]),
 					HORIZONTAL_ALIGNMENT_LEFT, tw, 12, 3, Color(0.82, 0.90, 0.80))
 				draw_multiline_string(font, Vector2(tx, card.position.y + card.size.y - 34.0),
 					"− " + String(st["weaknesses"]),
 					HORIZONTAL_ALIGNMENT_LEFT, tw, 12, 3, Color(0.92, 0.80, 0.72))
+				if selected:
+					_center_text(card.get_center().x, card.position.y + card.size.y - 8.0,
+						"★ SELECTED", 13, Color(0.95, 0.85, 0.45), tw)
 			else:
-				_center_text(card.get_center().x, card.position.y + 18,
-					"%s — %s" % [st["name"], st["role"]], 17, col, card.size.x - 16.0)
-				_center_text(card.get_center().x, card.position.y + 35,
-					"+ %s" % st["strengths"], 13, Color(0.82, 0.90, 0.80), card.size.x - 16.0)
-				_center_text(card.get_center().x, card.position.y + 50,
-					"− %s" % st["weaknesses"], 13, Color(0.92, 0.80, 0.72), card.size.x - 16.0)
+				_center_text(card.get_center().x, card.position.y + 20,
+					"%s — %s" % [st["name"], st["difficulty"]], 17, col, card.size.x - 16.0)
+				_center_text(card.get_center().x, card.position.y + 38,
+					"%s · %s · + %s" % [st["diet"], st["attack_name"], st["strengths"]],
+					13, Color(0.82, 0.90, 0.80), card.size.x - 16.0)
+				_center_text(card.get_center().x, card.position.y + 55,
+					"★ SELECTED" if selected else "− %s" % st["weaknesses"], 13,
+					Color(0.95, 0.85, 0.45) if selected else Color(0.92, 0.80, 0.72),
+					card.size.x - 16.0)
 		draw_rect(btn_play, Color(0.16, 0.42, 0.20, 0.95))
 		draw_rect(btn_play, Color(0.95, 0.85, 0.55), false, 3.0)
-		_center_text(btn_play.get_center().x, btn_play.get_center().y + 11, "PLAY", 30, Color.WHITE, btn_play.size.x - 16.0)
+		_center_text(btn_play.get_center().x, btn_play.get_center().y + 9,
+			"PLAY AS %s" % String(Species.get_species(game.selected_species)["name"]).to_upper(),
+			22, Color.WHITE, btn_play.size.x - 12.0)
 		_version_pill(Rect2(vp.x - 166.0, vp.y - 46.0, 150.0, 32.0) if landscape
 			else Rect2(vp.x * 0.5 - 120.0, vp.y - 51.0, 240.0, 34.0),
 			("HATCHLING  " + VERSION) if landscape else ("HATCHLING Godot 3D  " + VERSION),
@@ -453,7 +479,7 @@ func _draw() -> void:
 		"%s  ·  growth %d%%" % [game.stage_name(), int(game.growth_frac() * 100.0)], bf)
 	draw_string(font, L["clock_pos"], "Day %d   %s" % [game.day, game.clock_text()],
 		HORIZONTAL_ALIGNMENT_LEFT, -1, int(L["clock_font"]), Color(1, 1, 1, 0.92))
-	draw_string(font, L["trait_pos"], "Para: keen senses · deep stamina · thirsty",
+	draw_string(font, L["trait_pos"], String(game.P()["trait"]),
 		HORIZONTAL_ALIGNMENT_LEFT, -1, int(L["trait_font"]), Color(0.85, 0.92, 0.80, 0.85))
 	if game.sense_warning != "":
 		_center_text(vp.x * 0.5, float(L["banner_y"]), game.sense_warning, 20, Color(1.0, 0.72, 0.45, 0.97), minf(600.0, vp.x * 0.62))
@@ -479,9 +505,16 @@ func _draw() -> void:
 	var mm_scale := mm_r / 210.0
 	# lake
 	draw_circle(mm_c + Vector2(game.LAKE_C.x, game.LAKE_C.z) * mm_scale, game.LAKE_R * mm_scale, Color(0.25, 0.55, 0.90, 0.8))
+	for m in game.meats:
+		draw_circle(mm_c + Vector2(m["pos"].x, m["pos"].z) * mm_scale, 4.0, Color(0.85, 0.35, 0.25))
 	for d in game.wild:
 		if d["species"] == "raptor":
-			draw_circle(mm_c + Vector2(d["pos"].x, d["pos"].z) * mm_scale, 4.5, Color(0.95, 0.25, 0.2))
+			draw_circle(mm_c + Vector2(d["pos"].x, d["pos"].z) * mm_scale, 4.5,
+				Color(0.55, 0.85, 0.95) if game.player_species == "raptor" else Color(0.95, 0.25, 0.2))
+		elif d["species"] == game.player_species:
+			draw_circle(mm_c + Vector2(d["pos"].x, d["pos"].z) * mm_scale, 3.5, Color(0.65, 0.90, 0.60))
+		elif game.player_species == "raptor" and d["species"] == "compy":
+			draw_circle(mm_c + Vector2(d["pos"].x, d["pos"].z) * mm_scale, 3.0, Color(0.95, 0.85, 0.45))
 	draw_circle(mm_c + Vector2(game.player_pos.x, game.player_pos.z) * mm_scale, 5.5, Color(1, 0.95, 0.6))
 
 	# Action cluster (v0.3.6): big round semi-transparent buttons under the
@@ -508,7 +541,8 @@ func _draw() -> void:
 			var a := -PI * 0.5 + TAU * bite_frac * float(i) / float(steps)
 			pts.append(bite_c + Vector2(cos(a), sin(a)) * bite_r)
 		draw_colored_polygon(pts, Color(0, 0, 0, 0.45))
-	_center_text(bite_c.x, bite_c.y + 10.0 * ui, "BITE", int(28.0 * ui), Color.WHITE, bite_r * 2.0 - 12.0)
+	_center_text(bite_c.x, bite_c.y + 10.0 * ui,
+		String(game.P()["attack_name"]).to_upper(), int(26.0 * ui), Color.WHITE, bite_r * 2.0 - 12.0)
 
 	# Joystick: ~140px base, big knob (v0.3.6).
 	var joy_base_r: float = L["joy_base_radius"]
