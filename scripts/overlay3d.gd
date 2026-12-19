@@ -59,7 +59,7 @@ extends Control
 var game: Node = null
 const Species := preload("res://scripts/species.gd")
 const MOUSE_ID := -100
-const VERSION := "v0.7.8"
+const VERSION := "v0.8.0"
 var touches: Dictionary = {} # pointer id -> {role:String, pos:Vector2, origin:Vector2}
 var joy_active := false
 var joy_id := -1
@@ -201,18 +201,22 @@ static func compute_layout(vp: Vector2) -> Dictionary:
 	var look_title := Rect2(vp.x - margin - look_w, margin, look_w, look_h)
 	var cards: Array = []
 	if landscape:
-		# 4 across, between tagline and PLAY.
-		var card_top := 118.0
-		var card_h := minf(play.position.y - card_top - 12.0, 230.0)
-		var card_gap := 10.0
-		var card_w := (vp.x - 2.0 * margin - 3.0 * card_gap) / 4.0
-		for i in 4:
-			cards.append(Rect2(margin + i * (card_w + card_gap), card_top, card_w, card_h))
+		# v0.8.0 six species: 3 across x 2 rows, tagline to PLAY.
+		var card_top := 112.0
+		var card_gap := 8.0
+		var card_h := (play.position.y - card_top - 12.0 - card_gap) / 2.0
+		var card_w := (vp.x - 2.0 * margin - 2.0 * card_gap) / 3.0
+		for i in 6:
+			cards.append(Rect2(margin + (i % 3) * (card_w + card_gap),
+				card_top + ((i - i % 3) / 3) * (card_h + card_gap), card_w, card_h))
 	else:
-		# Stacked full-width rows, big tap targets (v0.5.0 picker).
-		var card_y := vp.y * 0.415
-		for i in 4:
-			cards.append(Rect2(margin, card_y + i * 70.0, vp.x - 2.0 * margin, 64.0))
+		# Six species portrait: 2 cols x 3 rows of big tap targets.
+		var card_y := vp.y * 0.40
+		var card_gap := 8.0
+		var card_w := (vp.x - 2.0 * margin - card_gap) / 2.0
+		for i in 6:
+			cards.append(Rect2(margin + (i % 2) * (card_w + card_gap),
+				card_y + ((i - i % 2) / 2) * 72.0, card_w, 64.0))
 	return {
 		"vp": vp, "landscape": landscape, "margin": margin, "ui": ui,
 		"bars": bars, "bar_font": 16 if landscape else 16,
@@ -567,12 +571,12 @@ func _draw() -> void:
 		# highlighted with gold border + SELECTED tag. Diet, difficulty
 		# and attack come from the species table.
 		var ids: Array = Species.ORDER
-		for i in 4:
+		for i in ids.size():
 			var id: String = ids[i]
 			var st: Dictionary = Species.get_species(id)
 			var card: Rect2 = L["cards"][i]
 			var selected: bool = game.selected_species == id
-			var col := Color(0.55, 0.90, 0.55) if id == "para" else (Color(0.95, 0.55, 0.45) if id == "raptor" else Color(0.90, 0.92, 0.85))
+			var col := Color(0.55, 0.90, 0.55) if id == "para" else (Color(0.95, 0.55, 0.45) if id in ["raptor", "carno"] else (Color(0.45, 0.85, 0.75) if id == "omni" else Color(0.90, 0.92, 0.85)))
 			draw_rect(card, Color(0.10, 0.16, 0.08, 0.78) if selected else Color(0.02, 0.07, 0.05, 0.62))
 			draw_rect(card, Color(0.95, 0.80, 0.35) if selected else Color(col.r, col.g, col.b, 0.55),
 				false, 3.5 if selected else 1.5)
@@ -590,11 +594,12 @@ func _draw() -> void:
 				draw_string(font, Vector2(tx, card.position.y + 78),
 					"⚔ %s · %s · %s" % [kit[0]["label"], kit[1]["label"], kit[2]["label"]],
 					HORIZONTAL_ALIGNMENT_LEFT, tw, 12, Color(1.0, 0.82, 0.55))
-				draw_multiline_string(font, Vector2(tx, card.position.y + 94), "+ " + String(st["strengths"]),
-					HORIZONTAL_ALIGNMENT_LEFT, tw, 12, 3, Color(0.82, 0.90, 0.80))
-				draw_multiline_string(font, Vector2(tx, card.position.y + card.size.y - 34.0),
-					"− " + String(st["weaknesses"]),
-					HORIZONTAL_ALIGNMENT_LEFT, tw, 12, 3, Color(0.92, 0.80, 0.72))
+				if card.size.y > 150.0:
+					draw_multiline_string(font, Vector2(tx, card.position.y + 94), "+ " + String(st["strengths"]),
+						HORIZONTAL_ALIGNMENT_LEFT, tw, 12, 3, Color(0.82, 0.90, 0.80))
+					draw_multiline_string(font, Vector2(tx, card.position.y + card.size.y - 34.0),
+						"− " + String(st["weaknesses"]),
+						HORIZONTAL_ALIGNMENT_LEFT, tw, 12, 3, Color(0.92, 0.80, 0.72))
 				if selected:
 					_center_text(card.get_center().x, card.position.y + card.size.y - 8.0,
 						"★ SELECTED", 13, Color(0.95, 0.85, 0.45), tw)
@@ -686,12 +691,12 @@ func _draw() -> void:
 	for m in game.meats:
 		draw_circle(mm_c + Vector2(m["pos"].x, m["pos"].z) * mm_scale, 4.0, Color(0.85, 0.35, 0.25))
 	for d in game.wild:
-		if d["species"] == "raptor":
+		if d["species"] in ["raptor", "carno"]:
 			draw_circle(mm_c + Vector2(d["pos"].x, d["pos"].z) * mm_scale, 4.5,
-				Color(0.55, 0.85, 0.95) if game.player_species == "raptor" else Color(0.95, 0.25, 0.2))
+				Color(0.55, 0.85, 0.95) if game.player_species in ["raptor", "carno"] else Color(0.95, 0.25, 0.2))
 		elif d["species"] == game.player_species:
 			draw_circle(mm_c + Vector2(d["pos"].x, d["pos"].z) * mm_scale, 3.5, Color(0.65, 0.90, 0.60))
-		elif game.player_species == "raptor" and d["species"] == "compy":
+		elif game.player_species in ["raptor", "carno"] and d["species"] in ["compy", "omni"]:
 			draw_circle(mm_c + Vector2(d["pos"].x, d["pos"].z) * mm_scale, 3.0, Color(0.95, 0.85, 0.45))
 	draw_circle(mm_c + Vector2(game.player_pos.x, game.player_pos.z) * mm_scale, 5.5, Color(1, 0.95, 0.6))
 

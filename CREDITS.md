@@ -37,6 +37,19 @@ File: `assets/dinos/compsognathus.glb` (unmodified; scaled/tinted at
 runtime; attack/screech ride the Run clip + code motion, death settles
 to Idle).
 
+## Carnotaurus + Omniraptor (v0.8.0, Cat's uploads)
+
+Models and generator provided by Cat (2026-12-19) from his "Dino
+Survival" scaffold: `generate_theropod.py` (Blender bpy procedural
+theropod generator, species carnotaurus|omniraptor) and its rigged
+GLB exports (25 bones, rigid skinning, Idle clip only, flat
+materials, no UVs). No license statement was included in the
+uploads; integrated at Cat's direction for his game, provenance
+recorded here honestly. Walk/Run/Attack/Death/Jump animation
+clips were authored for this project in Blender
+(animate_theropods.py); surfacing/faces are the project's own.
+Files: `assets/dinos/carnotaurus.glb`, `assets/dinos/omniraptor.glb`.
+
 ## Terrain approach (v0.4.0)
 
 No third-party terrain code or assets are shipped. Candidates were

@@ -49,7 +49,7 @@ const STAGE_SPEED_MULT := [0.68, 0.84, 1.0, 1.12] # Hatchling..Elder
 const STAGE_HP_MULT := [0.70, 0.85, 1.0, 1.15]
 const STAGE_DAMAGE_MULT := [0.75, 0.90, 1.0, 1.15]
 ## Selection-screen order (v0.5.0: all four playable).
-const ORDER := ["para", "trike", "compy", "raptor"]
+const ORDER := ["para", "trike", "compy", "raptor", "carno", "omni"]
 ## v0.7.2 bleed kits (Cat: blood system, raptors bleed out prey):
 ## per species per attack slot [chance, dps, duration s]. Raptor bonus:
 ## +0.15 chance and 1.35x dps on every attack (applied in main3d,
@@ -60,9 +60,12 @@ const BLEED := {
 	"trike": [[0.12, 1.2, 6.0], [0.75, 2.6, 8.0], [0.10, 1.0, 5.0]],
 	"compy": [[0.03, 0.4, 4.0], [0.20, 0.6, 5.0], [0.0, 0.0, 0.0]],
 	"raptor": [[0.45, 2.2, 8.0], [0.60, 2.8, 9.0], [0.90, 3.4, 10.0]],
+	"carno": [[0.30, 2.0, 7.0], [0.15, 1.2, 5.0], [0.10, 1.0, 5.0]],
+	"omni": [[0.15, 0.8, 5.0], [0.65, 1.8, 7.0], [0.05, 0.5, 4.0]],
 }
 const BLEED_BONUS := {"para": [0.0, 1.0], "trike": [0.0, 1.0],
-	"compy": [0.0, 1.0], "raptor": [0.15, 1.35]} # [chance+, dps x]
+	"compy": [0.0, 1.0], "raptor": [0.15, 1.35],
+	"carno": [0.05, 1.10], "omni": [0.0, 1.0]} # [chance+, dps x]
 ## Rest (v0.7.2): heal fraction of max HP/s, bleed staunch seconds
 ## per stack removed, stamina regen multiplier while resting.
 const REST := {"heal_frac": 0.022, "staunch_per_stack": 2.5,
@@ -184,6 +187,60 @@ const TABLE := {
 		"sight": 48.0, "smell": 85.0, "hearing": 50.0,
 		"aggression": 0.90, "flee_threshold": 0.25, "boldness": 0.85,
 		"night_activity": 1.35,
+	},
+	"carno": {
+		"attacks": [
+			{"id": "bite", "label": "BITE", "icon": "🦷", "kind": "single", "damage": 16.0, "range": 4.6, "arc_dot": -0.15, "cooldown": 1.0, "stamina": 8.0, "knockback": 3.0, "effect": "none", "effect_dur": 0.0, "effect_power": 0.0, "dash": 0.0, "anim": "attack", "sound": "carno_bite", "desc": "Horned predator snap"},
+			{"id": "headbutt", "label": "HEADBUTT", "icon": "🐂", "kind": "single", "damage": 20.0, "range": 6.5, "arc_dot": 0.15, "cooldown": 4.5, "stamina": 24.0, "knockback": 10.0, "effect": "knockdown", "effect_dur": 1.0, "effect_power": 0.0, "dash": 13.0, "anim": "attack", "sound": "carno_headbutt", "desc": "Horned dash, knocks prey down"},
+			{"id": "tailsweep", "label": "TAIL SWEEP", "icon": "🌪️", "kind": "aoe", "damage": 14.0, "range": 6.0, "arc_dot": -1.0, "cooldown": 5.5, "stamina": 26.0, "knockback": 11.0, "effect": "stun", "effect_dur": 1.0, "effect_power": 0.0, "dash": 0.0, "anim": "attack", "sound": "carno_tailsweep", "desc": "Muscular tail arc, clears space"},
+		],
+		"name": "Carnotaurus", "role": "Horned sprint predator",
+		"diet": "Carnivore", "difficulty": "Apex predator", "attack_name": "Bite",
+		"trait": "Carno: horns · sprint · tiny arms, huge appetite",
+		"player_scale": 1.0, "meat_nutrition": 55.0,
+		"body_length": 6.3, "head_height": 2.45, "tail_frac": 0.52,
+		"strengths": "Big, fast for its size, horn headbutt, thick hide",
+		"weaknesses": "Turns wide, always hungry, poor swimmer",
+		"top_speed": 7.2, "sprint_mult": 1.50, "accel": 14.0, "decel": 16.0,
+		"turn_low": 4.0, "turn_high": 2.0, "wander_speed": 3.0,
+		"stamina_pool": 110.0, "stamina_drain": 20.0,
+		"stamina_regen_idle": 9.0, "stamina_regen_move": 4.0,
+		"wade_mult": 0.75, "swim_mult": 0.35,
+		"hp": 170.0, "damage": 16.0, "armour": 0.25, "mass": 1500.0,
+		"radius": 0.70, "size_scale": 1.0, "attack_cd": 1.0,
+		"hunger_cap": 130.0, "thirst_cap": 100.0,
+		"hunger_drain": 0.58, "thirst_drain": 0.40,
+		"growth_rate": 0.7, "fern_nutrition": 0.0,
+		"sight": 55.0, "smell": 60.0, "hearing": 45.0,
+		"aggression": 0.95, "flee_threshold": 0.20, "boldness": 0.90,
+		"night_activity": 0.80, "buck_bonus": 0.08, "shake_need": 2.6,
+	},
+	"omni": {
+		"attacks": [
+			{"id": "bite", "label": "BITE", "icon": "🦷", "kind": "single", "damage": 5.0, "range": 3.6, "arc_dot": -0.15, "cooldown": 0.55, "stamina": 4.0, "knockback": 1.0, "effect": "none", "effect_dur": 0.0, "effect_power": 0.0, "dash": 0.0, "anim": "attack", "sound": "omni_bite", "desc": "Quick omnivore snap"},
+			{"id": "sickle", "label": "SICKLE SLASH", "icon": "🗡️", "kind": "single", "damage": 8.0, "range": 4.0, "arc_dot": -0.30, "cooldown": 2.8, "stamina": 13.0, "knockback": 2.0, "effect": "bleed", "effect_dur": 4.0, "effect_power": 1.8, "dash": 0.0, "anim": "attack", "sound": "omni_sickle", "desc": "Foot-claw slash, bleeding wound"},
+			{"id": "dashleap", "label": "DASH LEAP", "icon": "💨", "kind": "single", "damage": 7.0, "range": 8.0, "arc_dot": 0.10, "cooldown": 4.0, "stamina": 18.0, "knockback": 4.0, "effect": "slow", "effect_dur": 1.4, "effect_power": 0.55, "dash": 15.0, "anim": "jump", "sound": "omni_dashleap", "desc": "Leap in or out, hamstrings prey"},
+		],
+		"name": "Omniraptor", "role": "Feathered omnivore opportunist",
+		"diet": "Omnivore", "difficulty": "Flexible", "attack_name": "Bite",
+		"trait": "Omniraptor: eats ferns AND meat · sickle claw · alert",
+		"player_scale": 1.0, "meat_nutrition": 22.0,
+		"body_length": 3.0, "head_height": 1.15, "tail_frac": 0.50,
+		"strengths": "Eats anything, quick turns, keen senses, night-alert",
+		"weaknesses": "Light build, modest bite, predators love it",
+		"top_speed": 6.8, "sprint_mult": 1.50, "accel": 20.0, "decel": 22.0,
+		"turn_low": 8.0, "turn_high": 4.5, "wander_speed": 3.2,
+		"stamina_pool": 85.0, "stamina_drain": 15.0,
+		"stamina_regen_idle": 13.0, "stamina_regen_move": 7.0,
+		"wade_mult": 0.80, "swim_mult": 0.45,
+		"hp": 60.0, "damage": 5.0, "armour": 0.05, "mass": 120.0,
+		"radius": 0.35, "size_scale": 1.0, "attack_cd": 0.55,
+		"hunger_cap": 70.0, "thirst_cap": 60.0,
+		"hunger_drain": 0.34, "thirst_drain": 0.30,
+		"growth_rate": 1.2, "fern_nutrition": 16.0,
+		"sight": 55.0, "smell": 55.0, "hearing": 65.0,
+		"aggression": 0.30, "flee_threshold": 0.45, "boldness": 0.50,
+		"night_activity": 1.00,
 	},
 }
 

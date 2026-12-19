@@ -4,16 +4,28 @@ Play: https://ziggy-builds.github.io/hatchling-godot/ (open in Chrome on phone; 
 
 A 3D Jurassic-valley rebuild of the Hatchling Godot M1 slice — same scope, third-person.
 Pick your dinosaur on the selection screen — Parasaurolophus, Triceratops,
-Compsognathus or Utahraptor, all playable — then hatch in a misty valley and grow
+Compsognathus, Utahraptor, Carnotaurus or Omniraptor, all playable — then hatch in a misty valley and grow
 through 4 stages (Hatchling → Juvenile → Adult → Elder). Herbivores eat ferns;
 the raptor hunts prey and eats meat from carcasses. Drink at the lake shore and
 watch the tree line — wild raptors hunt at dusk, trike herds defend their own,
 compys zigzag away, and your own kind (herd/flock/pack) stays close.
 4-minute day/night cycle with dawn gold, dusk orange, and moonlit nights.
 
-Version: v0.7.8
+Version: v0.8.0
 
 ## Changelog
+- v0.8.0 (2026-12-19, Cat uploads: "Use these files to enhance the
+  game"): Carnotaurus + Omniraptor integrated from Cat's Dino
+  Survival scaffold (README + generate_theropod.py bpy generator +
+  rigged GLBs with Idle only; zip duplicated the same files plus a
+  preview PNG). Walk/Run/Attack/Death/Jump clips authored in
+  Blender (~/workspace/blender/scripts/animate_theropods.py).
+  Both playable + wild (34 total, selection screen now 6 cards):
+  Carno horned sprint predator (170 HP, bite/headbutt dash/tail
+  sweep, hunts compy/omni/vulnerable players; trike herd defence
+  treats it as a predator), Omniraptor omnivore (60 HP, eats ferns
+  AND meat, sickle-slash bleed, dash leap; raptors hunt it).
+  Hide shader + faces applied like the other species.
 - v0.7.8 (2026-12-19, Cat screenshot: "You can't see any facial
   details" — blank Triceratops face, flat pale horns, crackle
   frill): faces for all four species. The GLBs ship no eyes,

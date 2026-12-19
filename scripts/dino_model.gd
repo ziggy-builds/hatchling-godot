@@ -17,16 +17,22 @@ const SCENES := {
 	"trike": preload("res://assets/dinos/triceratops.glb"),
 	"raptor": preload("res://assets/dinos/velociraptor.glb"),
 	"compy": preload("res://assets/dinos/compsognathus.glb"),
+	# v0.8.0 Cat uploads (Dino Survival scaffold): rigged theropods,
+	# Idle shipped; Walk/Run/Attack/Death/Jump authored in Blender.
+	"carno": preload("res://assets/dinos/carnotaurus.glb"),
+	"omni": preload("res://assets/dinos/omniraptor.glb"),
 }
-const BASE_SCALE := {"para": 0.45, "trike": 0.30, "raptor": 0.31, "compy": 1.44}
+const BASE_SCALE := {"para": 0.45, "trike": 0.30, "raptor": 0.31, "compy": 1.44,
+	"carno": 0.72, "omni": 0.62} # uploads are metres: carno 8.8m->6.3m, omni 4.8m->3.0m
 const CLIP_NAMES := {
 	"para": "Parasaurolophus", "trike": "Triceratops", "raptor": "Velociraptor",
 	"compy": "", # Polyfork clips are plain Idle/Walk/Run
+	"carno": "", "omni": "", # plain Idle/Walk/Run/Attack/Death/Jump
 }
 # Reference ground speeds (m/s at scale 1.0) the authored clips read right at;
 # playback speed = actual / reference, clamped, to avoid foot-sliding.
-const WALK_REF := {"para": 2.2, "trike": 1.8, "raptor": 2.0, "compy": 1.4}
-const RUN_REF := {"para": 7.0, "trike": 7.0, "raptor": 8.5, "compy": 5.5}
+const WALK_REF := {"para": 2.2, "trike": 1.8, "raptor": 2.0, "compy": 1.4, "carno": 2.4, "omni": 1.8}
+const RUN_REF := {"para": 7.0, "trike": 7.0, "raptor": 8.5, "compy": 5.5, "carno": 8.0, "omni": 7.0}
 const RUN_THRESHOLD := 3.6 # m/s: above this, run clip instead of walk
 const FAR_ANIM_DIST := 120.0 # beyond this, animation advances at ~8Hz
 
@@ -54,7 +60,8 @@ static func build(species: String, tint_variation: bool = false) -> Dictionary:
 	var root := Node3D.new()
 	var meshes: Array = []
 	var inner: Node3D = SCENES[species].instantiate()
-	inner.rotation.y = PI # pack faces +Z; game convention is -Z
+	# Pack faces +Z (yaw PI); Cat uploads already face glTF -Z.
+	inner.rotation.y = 0.0 if species in ["carno", "omni"] else PI
 	root.add_child(inner)
 	var ap: AnimationPlayer = null
 	var skeleton: Skeleton3D = null
@@ -134,7 +141,7 @@ uniform float pattern_strength = 1.0;
 uniform float body_len = 4.0;
 uniform float body_h = 2.0;
 uniform float vertex_scale = 45.0; // skeleton-space unit -> adult metres
-uniform int axis_mode = 0; // 0 Quaternius (x side, y along, z up), 1 compy (x side, y up, z along)
+uniform int axis_mode = 0; // 0 Quaternius, 1 compy, 2 uploads (x side, y up, head -z)
 uniform float scale_freq = 2.2; // texture tiles per body metre
 uniform float detail_strength = 0.45;
 uniform float bump_strength = 0.8;
@@ -163,9 +170,12 @@ void vertex() {
 	if (axis_mode == 0) {
 		bpos = vec3(VERTEX.x, VERTEX.z, VERTEX.y) * vertex_scale;
 		bnormal = normalize(vec3(NORMAL.x, NORMAL.z, NORMAL.y));
-	} else {
+	} else if (axis_mode == 1) {
 		bpos = vec3(VERTEX.x, VERTEX.y, VERTEX.z) * vertex_scale;
 		bnormal = normalize(NORMAL);
+	} else {
+		bpos = vec3(VERTEX.x, VERTEX.y, -VERTEX.z) * vertex_scale;
+		bnormal = normalize(vec3(NORMAL.x, NORMAL.y, -NORMAL.z));
 	}
 	vcolor = COLOR;
 }
@@ -287,6 +297,20 @@ const SURFACE := {
 		"mats": {
 			"_default": {"base": "aeb28c", "dorsal": "6a7748", "belly": "e6dfc2", "accent": "55613a", "str": 1.0, "vcolor": 1.0},
 		}},
+	"carno": {"len": 6.3, "h": 2.45, "basis": 0.72, "variant": "coarse",
+		"freq": 0.95, "bump": 0.026, "pattern": 3,
+		"mats": {
+			"carnotaurus_Body": {"base": "a97a5c", "dorsal": "6f4a38", "belly": "d9c39e", "accent": "a8643c", "str": 0.8},
+			"carnotaurus_Horn": {"base": "ddd2b8", "dorsal": "a08a68", "belly": "f0e6cc", "accent": "77644e", "str": 1.0, "rough": 0.85, "pattern": 5, "detail": 0.15},
+			"_default": {"base": "a97a5c", "dorsal": "6f4a38", "belly": "d9c39e", "accent": "a8643c", "str": 0.8},
+		}},
+	"omni": {"len": 3.0, "h": 1.15, "basis": 0.62, "variant": "fine",
+		"freq": 1.35, "bump": 0.022, "pattern": 4,
+		"mats": {
+			"omniraptor_Body": {"base": "93a06e", "dorsal": "5d6b40", "belly": "e0d9b8", "accent": "5d6b40", "str": 1.0},
+			"omniraptor_Horn": {"base": "ddd2b8", "dorsal": "a08a68", "belly": "f0e6cc", "accent": "77644e", "str": 1.0, "rough": 0.85, "pattern": 5, "detail": 0.15},
+			"_default": {"base": "93a06e", "dorsal": "5d6b40", "belly": "e0d9b8", "accent": "5d6b40", "str": 1.0},
+		}},
 }
 
 static var _skin_shader: Shader = null
@@ -328,7 +352,7 @@ static func _surface(mi: MeshInstance3D, species: String, variation: bool) -> vo
 		m.set_shader_parameter("body_len", float(cfg["len"]))
 		m.set_shader_parameter("body_h", float(cfg["h"]))
 		m.set_shader_parameter("vertex_scale", float(cfg["basis"]))
-		m.set_shader_parameter("axis_mode", 1 if species == "compy" else 0)
+		m.set_shader_parameter("axis_mode", 1 if species == "compy" else (2 if species in ["carno", "omni"] else 0))
 		m.set_shader_parameter("scale_freq", float(cfg["freq"]))
 		m.set_shader_parameter("bump_strength", float(cfg["bump"]) * float(pal.get("detail", 0.9)) / 0.9)
 		m.set_shader_parameter("detail_strength", float(pal.get("detail", 0.9)))
@@ -368,6 +392,14 @@ const FACE := {
 		"brow": "6a7748", "nostril": [0.020, 0.15, 0.008], "nostril_r": 0.011,
 		"mouth": [0.032, 0.11, -0.032], "mouth_len": 0.11, "teeth": 3,
 		"beak": [], "beak_r": [], "beak_col": "8a7350"},
+	"carno": {"eye": [0.20, 0.30, 0.10], "eye_r": 0.055, "iris": "c98a30",
+		"brow": "54382c", "nostril": [0.075, 0.52, 0.02], "nostril_r": 0.030,
+		"mouth": [0.16, 0.36, -0.14], "mouth_len": 0.34, "teeth": 5,
+		"beak": [], "beak_r": [], "beak_col": "8a7350"},
+	"omni": {"eye": [0.09, 0.15, 0.04], "eye_r": 0.036, "iris": "d8a840",
+		"brow": "47543a", "nostril": [0.035, 0.26, 0.0], "nostril_r": 0.015,
+		"mouth": [0.07, 0.19, -0.06], "mouth_len": 0.22, "teeth": 4,
+		"beak": [], "beak_r": [], "beak_col": "8a7350"},
 }
 static var _face_cache := {}
 static var _face_mats := {}
@@ -382,6 +414,9 @@ const FACE_ROT := {
 	"trike": [Vector3(0.8563, 0.5033, -0.1164), Vector3(0.0497, -0.3045, -0.9512), Vector3(-0.5142, 0.8087, -0.2857)],
 	"raptor": [Vector3(0.8761, 0.4776, -0.0665), Vector3(0.0459, -0.2197, -0.9745), Vector3(-0.4800, 0.8507, -0.2144)],
 	"compy": [Vector3(-0.9984, -0.0051, 0.0556), Vector3(-0.0067, 0.9996, -0.0282), Vector3(-0.0554, -0.0286, -0.9981)],
+	# Uploads: head bone local (side, forward, up) — render-verified.
+	"carno": [Vector3(1, 0, 0), Vector3(0, 0, -1), Vector3(0, 1, 0)],
+	"omni": [Vector3(1, 0, 0), Vector3(0, 0, -1), Vector3(0, 1, 0)],
 }
 
 static func _face_point(p: Vector3, species: String, basis: float) -> Vector3:
@@ -475,7 +510,7 @@ static func _build_face(species: String) -> Dictionary:
 		_add_ellipsoid(matte, ec + Vector3(sx * er * 0.10, er * 0.15, er * 0.88),
 			Vector3(er * 0.55, er * 1.55, er * 0.42), brow, species, basis)
 		_add_ellipsoid(glossy, ec, Vector3(er * 0.55, er, er), iris, species, basis)
-		var slit := 0.38 if species == "raptor" else 0.58
+		var slit := 0.38 if species in ["raptor", "carno", "omni"] else 0.58
 		_add_ellipsoid(glossy, ec + Vector3(sx * er * 0.42, er * 0.08, 0),
 			Vector3(er * 0.34, er * slit, er * 0.52), Color(0.02, 0.02, 0.02), species, basis)
 		_add_ellipsoid(glossy, ec + Vector3(sx * er * 0.62, er * 0.38, er * 0.48),
