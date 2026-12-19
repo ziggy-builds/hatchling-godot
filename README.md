@@ -11,9 +11,24 @@ watch the tree line — wild raptors hunt at dusk, trike herds defend their own,
 compys zigzag away, and your own kind (herd/flock/pack) stays close.
 4-minute day/night cycle with dawn gold, dusk orange, and moonlit nights.
 
-Version: v0.7.5
+Version: v0.7.6
 
 ## Changelog
+- v0.7.6 (2026-12-19, Cat phone screenshots + "Fix the skins"):
+  v0.7.5 scales read as knitted/brick courses on device. Re-baked
+  in Blender: larger irregular shield scales (large 4x4, small 7x7
+  per tile; body scale ~24cm Para/Trike, ~11cm Raptor), per-cell
+  size/centre jitter + tileable domain warp, low albedo contrast,
+  weak groove shadow, compressed height. Shader: region density
+  (finer legs/head, larger flanks), two-octave macro mottling,
+  distance detail fade, bump 0.05-0.08 (was 0.14-0.20). Patterns
+  toned: Trike frill rings/blotches subtle, no zebra banding;
+  Raptor rust flank muted/narrow, dorsal stripe stronger; Para
+  stripes/crest desaturated. Also from the screenshots: blood
+  trail drops shrunk from up to 1.45m bright plates to <=0.34m
+  dark irregular splats; rock slab rebuilt from displaced blobs
+  (was a plain grey box). Render lineup + close-up verified at
+  915x412 (devtests/shots/hatch76-*.png).
 - v0.7.5 (2026-12-19, Cat as lead surfacing artist: Blender + GitHub
   skin/texture/colour upgrade): dinosaur surfacing pass. Scale
   textures generated procedurally in Blender Python

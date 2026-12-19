@@ -1,5 +1,5 @@
 extends Node3D
-## HATCHLING — Godot 3D (v0.7.5).
+## HATCHLING — Godot 3D (v0.7.6).
 ## v0.7.5 (Cat, lead surfacing artist: Blender + GitHub skin upgrade):
 ## dinosaur surfacing — Blender-generated reptile scale textures
 ## (assets/textures/scales_*, 256px) applied triplanar in body space
@@ -1525,7 +1525,9 @@ func _apply_bleed_player(atk: Dictionary, attacker_species: String, force: bool 
 	_show_toast("You're bleeding! Rest (REST button) to stop it")
 	return true
 
-## Stylized blood-trail drop: pooled flattened disc, fades in 25s.
+## Stylized blood-trail drop: pooled small dark irregular splat
+## (<=0.35m across, v0.7.6 — was up to 1.45m bright red plates in
+## Cat's screenshot), fades in 25s.
 func _spawn_blood_drop(pos: Vector3, severity: int = 1) -> void:
 	var node: MeshInstance3D = null
 	if not blood_pool.is_empty():
@@ -1539,7 +1541,7 @@ func _spawn_blood_drop(pos: Vector3, severity: int = 1) -> void:
 		sm.rings = 4
 		node.mesh = sm
 		var mat := StandardMaterial3D.new()
-		mat.albedo_color = Color(0.45, 0.07, 0.06, 0.85)
+		mat.albedo_color = Color(0.30, 0.045, 0.04, 0.55)
 		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 		mat.roughness = 0.35
 		node.material_override = mat
@@ -1547,9 +1549,11 @@ func _spawn_blood_drop(pos: Vector3, severity: int = 1) -> void:
 	else:
 		var old: Dictionary = blood_drops.pop_front()
 		node = old["node"]
-	var scl := 0.55 + 0.30 * float(severity)
+	var scl := 0.15 + 0.045 * float(severity) # diameter <=0.34m
 	node.visible = true
-	node.scale = Vector3(scl, 0.10, scl * 0.8)
+	node.rotation.y = rng.randf() * TAU
+	node.scale = Vector3(scl * rng.randf_range(0.75, 1.15), 0.035,
+		scl * rng.randf_range(0.6, 0.95))
 	node.position = Vector3(pos.x + rng.randf_range(-0.4, 0.4),
 		height_at(pos.x, pos.z) + 0.06, pos.z + rng.randf_range(-0.4, 0.4))
 	blood_drops.append({"pos": node.position, "t": 25.0, "node": node})
@@ -2292,7 +2296,7 @@ func debug_state() -> Dictionary:
 		"started": started, "player_pos": player_pos, "hp": hp, "hunger": hunger,
 		"thirst": thirst, "growth": growth, "stage": stage_name(),
 		"wild_total": wild.size(), "counts": counts, "ferns": ferns.size(),
-		"day": day, "day_t": day_t, "version": "0.7.5",
+		"day": day, "day_t": day_t, "version": "0.7.6",
 		"player_species": player_species, "selected_species": selected_species,
 		"diet": P()["diet"], "meats": meats.size(),
 		"hp_max": hp_max(), "hunger_cap": hunger_cap(), "thirst_cap": thirst_cap(),
@@ -5093,7 +5097,7 @@ func debug_blender_checks() -> Dictionary:
 		"critter_played": played, "version": debug_state()["version"]}
 
 
-## Verification v0.7.5: surfacing — every species model carries the
+## Verification v0.7.5/v0.7.6: surfacing — every species model carries the
 ## skin ShaderMaterial on all surfaces with scale textures + pattern
 ## uniforms, clips intact, hit-flash uniform toggles. Models kept
 ## alive (freeing GLB instances trips dummy-renderer errors).
@@ -5124,6 +5128,14 @@ func debug_surfacing_checks() -> Dictionary:
 						tex_ok = false
 					patterns.append(int(sm.get_shader_parameter("pattern")))
 		DinoModel.set_flash(parts, true)
+		var freq_ok := true
+		for mi2 in parts.get("meshes", []):
+			var mm := (mi2 as MeshInstance3D).get_surface_override_material(0)
+			if mm is ShaderMaterial:
+				var sm2 := mm as ShaderMaterial
+				if float(sm2.get_shader_parameter("scale_freq")) > 2.2 \
+						or float(sm2.get_shader_parameter("bump_strength")) > 0.08:
+					freq_ok = false
 		var flash_on := 0.0
 		var first_mesh: MeshInstance3D = parts["meshes"][0]
 		var fm := first_mesh.get_surface_override_material(0) as ShaderMaterial
@@ -5132,10 +5144,10 @@ func debug_surfacing_checks() -> Dictionary:
 		DinoModel.set_flash(parts, false)
 		var clips: Dictionary = parts["clips"]
 		var ok: bool = surfaces > 0 and shader_surfaces == surfaces and tex_ok \
-			and clips.has("idle") and clips.has("walk") and clips.has("run") \
+			and clips.has("idle") and clips.has("walk") and clips.has("run") and freq_ok \
 			and flash_on > 0.0 and float(fm.get_shader_parameter("flash")) == 0.0
 		all_ok = all_ok and ok
-		per_species[sp] = {"surfaces": surfaces, "shader_surfaces": shader_surfaces,
+		per_species[sp] = {"surfaces": surfaces, "shader_surfaces": shader_surfaces, "freq_ok": freq_ok,
 			"tex_ok": tex_ok, "patterns": patterns, "clips": clips.keys(),
 			"flash_on": flash_on, "ok": ok}
 	return {"sane": all_ok, "per_species": per_species,
