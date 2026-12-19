@@ -1,5 +1,10 @@
 extends Node3D
-## HATCHLING — Godot 3D (v0.7.0). Jurassic-valley rebuild of the 2D M1 slice.
+## HATCHLING — Godot 3D (v0.7.1). Jurassic-valley rebuild of the 2D M1 slice.
+## v0.7.1 (Cat: left joystick side sometimes worked the camera):
+## decisive touch zones — left 45% joystick-only full height (second
+## left finger ignored, never orbit), right 55% orbit-only, buttons/
+## HUD first, stale touch-index re-press replaces old role; mouse
+## legacy zones kept. debug_touch_zone_checks.
 ## v0.7.0 (Cat: "Use Github to optimize and polish everything we have
 ## so far"): no new features — collider spatial grid, shadow/MSAA caps,
 ## MultiMesh visibility ranges, far-AI tick staggering, fern-regrow
@@ -1999,7 +2004,7 @@ func debug_state() -> Dictionary:
 		"started": started, "player_pos": player_pos, "hp": hp, "hunger": hunger,
 		"thirst": thirst, "growth": growth, "stage": stage_name(),
 		"wild_total": wild.size(), "counts": counts, "ferns": ferns.size(),
-		"day": day, "day_t": day_t, "version": "0.7.0",
+		"day": day, "day_t": day_t, "version": "0.7.1",
 		"player_species": player_species, "selected_species": selected_species,
 		"diet": P()["diet"], "meats": meats.size(),
 		"hp_max": hp_max(), "hunger_cap": hunger_cap(), "thirst_cap": thirst_cap(),
@@ -3063,6 +3068,142 @@ func debug_multitouch_checks() -> Dictionary:
 	get_tree().root.size = old_size
 	return r
 
+
+## Verification: decisive touch zones (v0.7.1). Cat: the left joystick
+## side sometimes worked the camera. Root cause was the old fallthrough
+## (joystick only if x<48% AND y>35%; second left finger while joystick
+## taken also fell through to orbit). Asserts: left zone (incl. high
+## left) = joystick only with zero orbit delta, second left finger
+## ignored, right zone = orbit only, second right finger ignored,
+## cross-boundary drags keep their role, HUD surfaces eat touches,
+## buttons beat zones, stale touch-index re-press replaces its role.
+func debug_touch_zone_checks() -> Dictionary:
+	var old_size := get_tree().root.size
+	get_tree().root.size = Vector2i(915, 412)
+	var vp: Vector2 = overlay.get_viewport_rect().size
+	overlay._layout(vp)
+	var save := {"yaw_t": cam_yaw_target, "pitch_t": cam_pitch_target,
+		"toast": toast, "stamina": stamina}
+	var wild_hp: Array = []
+	for d in wild:
+		wild_hp.append(d["hp"])
+	var sens_save := look_sens
+	look_sens = 1.0
+	attack_cds = [0.0, 0.0, 0.0]
+	attack_t = 0.0
+	stamina = stamina_pool()
+	var r := {}
+	var split: float = overlay.L["zone_split_x"]
+	r["zone_split_x"] = split
+	# 1) HIGH left (the old leak: y above 35%): joystick, never orbit.
+	#    Drag across the boundary into the right zone: role locked,
+	#    camera must not move at all.
+	var yaw0 := cam_yaw_target
+	var hi_left := Vector2(split - 30.0, vp.y * 0.15)
+	_synth_touch(11, hi_left, true)
+	r["high_left_role"] = String(overlay.touches[11]["role"])
+	_synth_drag(11, Vector2(split + 140.0, vp.y * 0.15), Vector2(170, 0))
+	r["high_left_joy_active"] = overlay.joy_active and overlay.joy_id == 11
+	r["high_left_orbit_delta"] = cam_yaw_target - yaw0
+	r["cross_boundary_keeps_joy"] = overlay.orbit_id == -1 and overlay.joy_vec.x > 0.5
+	_synth_touch(11, Vector2(split + 140.0, vp.y * 0.15), false)
+	# 2) Second LEFT finger while joystick taken: ignored, never orbit.
+	_synth_touch(12, Vector2(90, vp.y - 120), true)
+	_synth_touch(13, Vector2(200, vp.y * 0.65), true) # clear of HUD bars
+	r["second_left_role"] = String(overlay.touches[13]["role"])
+	yaw0 = cam_yaw_target
+	_synth_drag(13, Vector2(320, vp.y * 0.65), Vector2(120, 0))
+	r["second_left_orbit_delta"] = cam_yaw_target - yaw0
+	r["second_left_joy_intact"] = overlay.joy_active and overlay.joy_id == 12 and overlay.orbit_id == -1
+	_synth_touch(13, Vector2(320, vp.y * 0.65), false)
+	_synth_touch(12, Vector2(90, vp.y - 120), false)
+	# 3) RIGHT zone: orbit only, never joystick; drag across the
+	#    boundary into the left zone keeps orbiting. Second right
+	#    finger while orbiting: ignored, never joystick.
+	var right_home := Vector2(vp.x * 0.66, vp.y * 0.30)
+	_synth_touch(14, right_home, true)
+	r["right_role"] = String(overlay.touches[14]["role"])
+	yaw0 = cam_yaw_target
+	_synth_drag(14, Vector2(split - 120.0, vp.y * 0.30), Vector2(-300, 0))
+	r["right_orbit_delta"] = cam_yaw_target - yaw0
+	r["cross_boundary_keeps_orbit"] = overlay.orbit_id == 14 and not overlay.joy_active
+	_synth_touch(15, Vector2(vp.x * 0.70, vp.y * 0.55), true)
+	r["second_right_role"] = String(overlay.touches[15]["role"])
+	_synth_drag(15, Vector2(vp.x * 0.70, vp.y * 0.35), Vector2(0, -80))
+	r["second_right_no_joy"] = not overlay.joy_active and overlay.orbit_id == 14
+	_synth_touch(15, Vector2(vp.x * 0.70, vp.y * 0.35), false)
+	_synth_touch(14, Vector2(split - 120.0, vp.y * 0.30), false)
+	# 4) Concurrent left joystick + right orbit (headline case intact).
+	_synth_touch(16, Vector2(90, vp.y - 120), true)
+	_synth_touch(17, right_home, true)
+	yaw0 = cam_yaw_target
+	_synth_drag(16, Vector2(90, vp.y - 190), Vector2(0, -70))
+	_synth_drag(17, right_home + Vector2(40, 0), Vector2(40, 0))
+	r["concurrent_joy_orbit"] = overlay.joy_active and overlay.orbit_id == 17 \
+		and overlay.joy_vec.y < -0.5 and absf((cam_yaw_target - yaw0) + 0.100) < 0.001
+	_synth_touch(16, Vector2(90, vp.y - 190), false)
+	_synth_touch(17, right_home + Vector2(40, 0), false)
+	# 5) HUD surfaces eat touches: bars, minimap, LOOK pill body,
+	#    version pill — none becomes joystick or orbit.
+	var hud_points := {"bars": Vector2(80, 30),
+		"minimap": overlay.L["mm_center"],
+		"look_pill": (overlay.L["look_control"] as Rect2).get_center(),
+		"version_pill": (overlay.L["version_pill"] as Rect2).get_center()}
+	var hud_ok := true
+	var hud_roles := {}
+	var hid := 20
+	for key in hud_points:
+		yaw0 = cam_yaw_target
+		_synth_touch(hid, hud_points[key], true)
+		hud_roles[key] = String(overlay.touches[hid]["role"])
+		_synth_drag(hid, hud_points[key] + Vector2(60, 0), Vector2(60, 0))
+		hud_ok = hud_ok and hud_roles[key] == "ignored" and not overlay.joy_active \
+			and overlay.orbit_id == -1 and cam_yaw_target == yaw0
+		_synth_touch(hid, hud_points[key] + Vector2(60, 0), false)
+		hid += 1
+	r["hud_roles"] = hud_roles
+	r["hud_eats_touches"] = hud_ok
+	# 6) Buttons beat zones: BITE (right zone) is bite, not orbit.
+	_synth_touch(30, overlay.btn_bite.get_center(), true)
+	r["button_priority_role"] = String(overlay.touches[30]["role"])
+	r["button_priority_no_orbit"] = overlay.orbit_id == -1 and not overlay.joy_active
+	_synth_touch(30, overlay.btn_bite.get_center(), false)
+	# 7) Stale index: orbit finger whose release was missed re-presses
+	#    on the left — must become joystick, not inherit orbit.
+	_synth_touch(31, right_home, true)
+	r["stale_first_role"] = String(overlay.touches[31]["role"])
+	_synth_touch(31, Vector2(90, vp.y - 120), true) # no release between
+	r["stale_repress_role"] = String(overlay.touches[31]["role"])
+	yaw0 = cam_yaw_target
+	_synth_drag(31, Vector2(90, vp.y - 190), Vector2(0, -70))
+	r["stale_repress_no_orbit"] = overlay.joy_active and overlay.orbit_id == -1 \
+		and cam_yaw_target == yaw0
+	_synth_touch(31, Vector2(90, vp.y - 190), false)
+	r["all_released"] = overlay.touches.is_empty()
+	r["sane"] = r["high_left_role"] == "joy" and r["high_left_joy_active"] \
+		and r["high_left_orbit_delta"] == 0.0 and r["cross_boundary_keeps_joy"] \
+		and r["second_left_role"] == "ignored" and r["second_left_orbit_delta"] == 0.0 \
+		and r["second_left_joy_intact"] and r["right_role"] == "orbit" \
+		and r["right_orbit_delta"] != 0.0 and r["cross_boundary_keeps_orbit"] \
+		and r["second_right_role"] == "ignored" and r["second_right_no_joy"] \
+		and r["concurrent_joy_orbit"] and r["hud_eats_touches"] \
+		and r["button_priority_role"] == "bite" and r["button_priority_no_orbit"] \
+		and r["stale_first_role"] == "orbit" and r["stale_repress_role"] == "joy" \
+		and r["stale_repress_no_orbit"] and r["all_released"]
+	# Restore.
+	cam_yaw_target = save["yaw_t"]
+	cam_pitch_target = save["pitch_t"]
+	toast = save["toast"]
+	stamina = save["stamina"]
+	look_sens = sens_save
+	attack_cds = [0.0, 0.0, 0.0]
+	attack_t = 0.0
+	for i in wild.size():
+		wild[i]["hp"] = wild_hp[i]
+	r["sim_viewport"] = vp
+	get_tree().root.size = old_size
+	return r
+
 ## Verification: responsive layout geometry (v0.3.4). Asserts rects from
 ## overlay.compute_layout() at phone landscape/portrait + desktop sizes:
 ## everything on-screen, buttons clear of minimap/bars/version/joystick,
@@ -3144,6 +3285,14 @@ func debug_layout_checks() -> Dictionary:
 				and not (lay["look_control"] as Rect2).intersects(lay["btn_atk1"])
 				and not (lay["look_control"] as Rect2).intersects(lay["btn_atk2"]),
 			"cluster_gap_min": gap_min, "cluster_gap_ok": gap_min >= 12.0,
+			# v0.7.1 zones tile the screen at the 45% split, full height.
+			"zone_split_frac": float(lay["zone_split_x"]) / vp.x,
+			"zones_tile": (lay["joy_zone"] as Rect2).position == Vector2.ZERO
+				and absf((lay["joy_zone"] as Rect2).size.x - vp.x * 0.45) < 0.01
+				and absf((lay["orbit_zone"] as Rect2).position.x - vp.x * 0.45) < 0.01
+				and absf((lay["orbit_zone"] as Rect2).end.x - vp.x) < 0.01
+				and (lay["joy_zone"] as Rect2).size.y == vp.y
+				and (lay["orbit_zone"] as Rect2).size.y == vp.y,
 			"min_sizes_ok": min_sizes_ok, "toast_clear": toast_clear,
 			"bite_diameter": br * 2.0, "btn_diameter": sr * 2.0, "atk_diameter": ar * 2.0,
 			"joy_diameter": float(lay["joy_base_radius"]) * 2.0,

@@ -11,9 +11,21 @@ watch the tree line — wild raptors hunt at dusk, trike herds defend their own,
 compys zigzag away, and your own kind (herd/flock/pack) stays close.
 4-minute day/night cycle with dawn gold, dusk orange, and moonlit nights.
 
-Version: v0.7.0
+Version: v0.7.1
 
 ## Changelog
+- v0.7.1 (2026-12-19, Cat: "The left side with joystick wants to
+  work the camera sometimes instead of just the right side"):
+  decisive touch zones. Root cause: joystick only claimed touches
+  with x<48% AND y>35%, so a left thumb landing high — or a second
+  left finger while the joystick was taken — fell through to camera
+  orbit. Now left 45% is joystick-only full height (second left
+  finger ignored, never orbit), right 55% is orbit-only (never
+  joystick), buttons/HUD hit-tested first (bars/minimap/LOOK pill/
+  version pill eat touches), role locked per finger across the
+  boundary, stale touch-index re-press replaces its old role,
+  canceled touches release. Desktop mouse keeps legacy zones.
+  debug_touch_zone_checks + layout zone assertions.
 - v0.7.0 (2026-12-19, Cat: "Use Github to optimize and polish
   everything we have so far"): no new features. Performance:
   collider spatial hash (3x3-cell lookup replaces scanning all

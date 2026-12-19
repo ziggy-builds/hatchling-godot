@@ -37,6 +37,17 @@ extends Control
 ## card highlighted, PLAY starts as that species; last pick persisted
 ## in main. Cards show diet + difficulty + attack from species.gd.
 ##
+## v0.7.1 touch zones (Cat: "The left side with joystick wants to
+## work the camera sometimes instead of just the right side"): the old
+## fallthrough claimed joystick only for x<48% AND y>35%, so a left
+## thumb landing high — or a second left finger while the joystick was
+## taken — became ORBIT. Now touch zones are decisive: left 45% is
+## joystick-only (second left finger ignored, never orbit), right 55%
+## is orbit-only (never joystick), buttons/HUD hit-tested first, role
+## locked per finger across the boundary. A re-press on a touch index
+## still in the table replaces the stale entry (missed release) instead
+## of inheriting its old role. Desktop mouse keeps its legacy zones.
+##
 ## v0.3.6 control-scheme rework (Cat's landscape screenshot: "buttons are
 ## really small and hard to hit the one needed"): the stacked rectangles
 ## are gone. Classic mobile action cluster under the right thumb — BITE a
@@ -48,7 +59,7 @@ extends Control
 var game: Node = null
 const Species := preload("res://scripts/species.gd")
 const MOUSE_ID := -100
-const VERSION := "v0.7.0"
+const VERSION := "v0.7.1"
 var touches: Dictionary = {} # pointer id -> {role:String, pos:Vector2, origin:Vector2}
 var joy_active := false
 var joy_id := -1
@@ -212,7 +223,13 @@ static func compute_layout(vp: Vector2) -> Dictionary:
 		"joy_hint_center": joy_hint, "joy_hint_radius": joy_base_r,
 		"joy_base_radius": joy_base_r, "joy_knob_radius": 39.0 * ui,
 		"joy_travel": 66.0 * ui,
-		"joy_zone": Rect2(0, vp.y * 0.35, vp.x * 0.42, vp.y * 0.65),
+		# v0.7.1 decisive touch zones: left 45% joystick-only, right
+		# 55% orbit-only, full height (buttons/HUD hit-tested first).
+		"zone_split_x": vp.x * 0.45,
+		"joy_zone": Rect2(0, 0, vp.x * 0.45, vp.y),
+		"orbit_zone": Rect2(vp.x * 0.45, 0, vp.x * 0.55, vp.y),
+		"bars_rect": Rect2(margin, margin, bar_w, trait_pos.y + 6.0 - margin),
+		"mm_rect": Rect2(mm_c - Vector2(mm_r, mm_r), Vector2(mm_r, mm_r) * 2.0),
 		"banner_y": banner_y, "toast_rect": toast, "prompt_y": prompt_y,
 		"version_pill": pill, "rotate_hint": rotate_hint, "cards": cards,
 		"look_control": look_control, "look_title": look_title,
@@ -324,9 +341,27 @@ func _button_at(pos: Vector2) -> String:
 			best = String(d[0])
 	return best
 
+## v0.7.1: HUD surfaces that eat a touch (ignored) instead of falling
+## through to joystick/orbit — stat bars + clock/trait, minimap,
+## LOOK pill body (its -/+ ends are handled before this), version pill.
+func _hud_at(pos: Vector2) -> bool:
+	if (L["bars_rect"] as Rect2).has_point(pos):
+		return true
+	if pos.distance_to(L["mm_center"]) <= float(L["mm_radius"]):
+		return true
+	if (L["look_control"] as Rect2).has_point(pos):
+		return true
+	if (L["version_pill"] as Rect2).has_point(pos):
+		return true
+	return false
+
 func _press(id: int, pos: Vector2) -> void:
+	# v0.7.1: a press on an index still in the table means its release
+	# was missed (browser cancel, focus loss) — replace the stale entry
+	# rather than inheriting its role (a stale orbit finger re-pressing
+	# on the left was another camera-leak path).
 	if touches.has(id):
-		return
+		touches.erase(id)
 	_layout(get_viewport_rect().size)
 	var vp := get_viewport_rect().size
 	var role := "ignored"
@@ -341,6 +376,10 @@ func _press(id: int, pos: Vector2) -> void:
 	elif look_plus.has_point(pos):
 		role = "look_plus"
 		game.adjust_look_sens(1)
+	elif game.started and _hud_at(pos):
+		role = "ignored" # HUD eats the touch; never joystick/orbit
+	elif not game.started and (L["look_title"] as Rect2).has_point(pos):
+		role = "ignored" # LOOK pill body on title (ends handled above)
 	elif not game.started:
 		var picked := ""
 		for i in (L["cards"] as Array).size():
@@ -367,9 +406,22 @@ func _press(id: int, pos: Vector2) -> void:
 		game.try_eat_drink() # instant on touch-down, not on release
 	elif _button_at(pos) == "sprint":
 		role = "sprint" # held state; engages this same frame in main
-	elif pos.x < vp.x * 0.48 and pos.y > vp.y * 0.35 and not _role_taken("joy"):
-		role = "joy" # floating origin where the thumb lands
+	elif id == MOUSE_ID:
+		# Desktop mouse keeps its legacy zones (left-lower = joystick,
+		# elsewhere orbit) — decisive zones below are for touch thumbs.
+		if pos.x < vp.x * 0.48 and pos.y > vp.y * 0.35 and not _role_taken("joy"):
+			role = "joy"
+		elif not _role_taken("orbit"):
+			role = "orbit"
+	elif pos.x < float(L["zone_split_x"]):
+		# LEFT ZONE: joystick only, full height, floating origin where
+		# the thumb lands. A second left finger while the joystick is
+		# taken is IGNORED — it must never become camera orbit.
+		if not _role_taken("joy"):
+			role = "joy"
 	elif not _role_taken("orbit"):
+		# RIGHT ZONE: orbit only; never starts the joystick. A second
+		# right finger while orbiting is ignored (falls through).
 		role = "orbit"
 	touches[id] = {"role": role, "pos": pos, "origin": pos, "vec": Vector2.ZERO}
 	_sync()
@@ -410,7 +462,7 @@ func _input(event: InputEvent) -> void:
 		return
 	if event is InputEventScreenTouch:
 		var e := event as InputEventScreenTouch
-		if e.pressed:
+		if e.pressed and not e.canceled:
 			_press(e.index, e.position)
 		else:
 			_release(e.index)

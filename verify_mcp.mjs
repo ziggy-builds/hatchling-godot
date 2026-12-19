@@ -54,6 +54,7 @@ await call('game_eval', { code: 'var s = get_tree().current_scene\nreturn s.debu
 await call('game_eval', { code: 'var s = get_tree().current_scene\nreturn s.debug_latch_checks()' });
 await call('game_eval', { code: 'var s = get_tree().current_scene\nreturn s.debug_layout_checks()' });
 await call('game_eval', { code: 'var s = get_tree().current_scene\nreturn s.debug_multitouch_checks()' });
+await call('game_eval', { code: 'var s = get_tree().current_scene\nreturn s.debug_touch_zone_checks()' });
 await call('game_eval', { code: 'var s = get_tree().current_scene\nvar r = s.debug_camera_checks()\nvar adult = {}\nfor sp in r["per_species_stage"]:\n\tadult[sp] = r["per_species_stage"][sp]["Adult"]\nr["per_species_stage"] = adult\nreturn r' });
 await call('game_eval', { code: 'var s = get_tree().current_scene\ns.debug_start_as("compy")\nreturn s.debug_dino_checks()' });
 await call('game_eval', { code: 'var s = get_tree().current_scene\nreturn s.debug_perf_checks()' });
