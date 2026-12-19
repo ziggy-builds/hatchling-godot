@@ -1,11 +1,12 @@
 extends Node3D
-## HATCHLING — Godot 3D (v0.3.1). Jurassic-valley rebuild of the 2D M1 slice.
+## HATCHLING — Godot 3D (v0.3.2). Jurassic-valley rebuild of the 2D M1 slice.
 ## Same scope: grow through 4 stages, eat/drink, trike herd + compy prey +
 ## raptor hunters, day/night. Para/Trike/Raptor: Quaternius CC0 rigged
 ## models (see CREDITS.md); compy procedural; factory kept as fallback.
 
 const DinoFactory := preload("res://scripts/dino_factory.gd")
 const DinoModel := preload("res://scripts/dino_model.gd")
+const Species := preload("res://scripts/species.gd") # v0.3.2 stat table
 
 const WORLD_R := 195.0
 const LAKE_C := Vector3(-18, 0, -105)
@@ -35,10 +36,11 @@ var sprint_amt := 0.0 # 0..1 ramped sprint factor
 var sprint_lockout := false
 var player_lean := 0.0 # roll into turns, fed to gait anim
 var player_pitch := 0.0 # pitch into accel/decel
-var hp := 100.0
+var hp := 70.0 # hatchling: para hp 100 * STAGE_HP_MULT[0]
 var hunger := 82.0
 var thirst := 82.0
-var stamina := 100.0
+var stamina := 120.0 # para stamina_pool
+var sense_warning := "" # keen para senses: raptor heard/smelled nearby
 var growth := 0.0 # 0..300 across stages
 var graze_amt := 0.0
 var dead_t := 0.0
@@ -66,6 +68,22 @@ var tree_debug: Array = [] # {x,z,bottom} trunk bases, for grounding checks
 var colliders: Array = [] # {x,z,r} trunk/rock circles for slide collision
 var terrain_mi: MeshInstance3D
 var time_alive := 0.0
+
+## Player species row (Parasaurolophus) from the stat table.
+func P() -> Dictionary:
+	return Species.get_species("para")
+
+func hp_max() -> float:
+	return float(P()["hp"]) * float(Species.STAGE_HP_MULT[stage_idx()])
+
+func hunger_cap() -> float:
+	return float(P()["hunger_cap"])
+
+func thirst_cap() -> float:
+	return float(P()["thirst_cap"])
+
+func stamina_pool() -> float:
+	return float(P()["stamina_pool"])
 
 func stage_idx() -> int:
 	return clampi(int(growth / GROWTH_PER_STAGE), 0, 3)
@@ -518,6 +536,8 @@ func _spawn_wild() -> void:
 		_add_wild("raptor", _scatter_pos(90, 180, 20), rng.randf_range(0.9, 1.08))
 
 func _add_wild(species: String, pos: Vector3, scl: float) -> void:
+	var st: Dictionary = Species.get_species(species)
+	scl *= float(st["size_scale"])
 	pos.y = height_at(pos.x, pos.z)
 	var parts := DinoModel.build(species, species != "compy")
 	add_child(parts["root"])
@@ -525,7 +545,11 @@ func _add_wild(species: String, pos: Vector3, scl: float) -> void:
 		"species": species, "parts": parts, "pos": pos, "yaw": rng.randf() * TAU,
 		"scale": scl, "state": "graze", "state_t": rng.randf_range(1, 4),
 		"target": pos, "phase": rng.randf() * TAU, "speed_now": 0.0,
-		"hp": 60.0, "hunt_t": 0.0, "bite_cd": 0.0, "graze": 0.0, "prey": null, "vel": Vector3.ZERO,
+		"hp": float(st["hp"]), "stamina": float(st["stamina_pool"]),
+		"hunger": float(st["hunger_cap"]) * rng.randf_range(0.65, 0.95),
+		"thirst": float(st["thirst_cap"]) * rng.randf_range(0.65, 0.95),
+		"hunt_t": 0.0, "bite_cd": 0.0, "atk_cd": 0.0, "flee_t": 0.0,
+		"graze": 0.0, "prey": null, "vel": Vector3.ZERO,
 		"anim_override": "", "anim_override_t": 0.0,
 	}
 	wild.append(d)
@@ -564,8 +588,18 @@ func _in_deep_water(pos: Vector3) -> bool:
 func try_eat_drink() -> void:
 	if not started or dead_t > 0.0:
 		return
+	# Para kick: weak, but knocks a raptor back (mass does the work).
+	for d in wild:
+		if d["species"] == "raptor" and Vector2(d["pos"].x - player_pos.x, d["pos"].z - player_pos.z).length() < 3.2:
+			var rst: Dictionary = Species.get_species("raptor")
+			d["hp"] = float(d["hp"]) - Species.damage_taken("raptor", float(P()["damage"]))
+			var away := Vector3(d["pos"].x - player_pos.x, 0, d["pos"].z - player_pos.z).normalized()
+			d["vel"] = away * (float(P()["mass"]) / float(rst["mass"])) * 0.22
+			d["flee_t"] = 2.5
+			_show_toast("You kicked the raptor off!")
+			return
 	if _near_water(player_pos):
-		thirst = 100.0
+		thirst = thirst_cap()
 		graze_amt = 1.0
 		_show_toast("Drinking…")
 		return
@@ -586,13 +620,13 @@ func try_eat_drink() -> void:
 func _eat_fern(f: Dictionary) -> void:
 	f["amount"] = maxf(0.0, float(f["amount"]) - 0.55)
 	_fern_transform(int(f["idx"]))
-	hunger = minf(100.0, hunger + 26.0)
+	hunger = minf(hunger_cap(), hunger + float(P()["fern_nutrition"]))
 	graze_amt = 1.0
 	var before := stage_idx()
-	growth = minf(300.0, growth + 22.0)
+	growth = minf(300.0, growth + 22.0 * float(P()["growth_rate"]))
 	if stage_idx() > before:
 		_show_toast("You grew into a %s!" % stage_name())
-		hp = minf(100.0, hp + 25.0)
+		hp = minf(hp_max(), hp + 25.0)
 
 func debug_force_eat() -> void:
 	# Verification helper: eat the nearest fern through the real eat path.
@@ -615,7 +649,9 @@ func debug_state() -> Dictionary:
 		"started": started, "player_pos": player_pos, "hp": hp, "hunger": hunger,
 		"thirst": thirst, "growth": growth, "stage": stage_name(),
 		"wild_total": wild.size(), "counts": counts, "ferns": ferns.size(),
-		"day": day, "day_t": day_t, "version": "0.3.1",
+		"day": day, "day_t": day_t, "version": "0.3.2",
+		"hp_max": hp_max(), "hunger_cap": hunger_cap(), "thirst_cap": thirst_cap(),
+		"stamina": stamina, "stamina_pool": stamina_pool(),
 	}
 
 ## Verification: control directions + tree grounding, as numbers.
@@ -697,26 +733,118 @@ func debug_dino_checks() -> Dictionary:
 		"total_models": all_parts.size(), "transitions": transitions,
 		"raptor_attack_ok": raptor_ok}
 
+
+## Verification: species table distinctness + balance chase sims (v0.3.2).
+## Chase sim integrates the real table numbers (accel, sprint top, stamina
+## pool/drain, then cruise) in 1D: predator starts `gap` metres behind.
+func _chase_sim(pred: String, prey: String, prey_scale: float, gap: float,
+		prey_zigzag: float = 1.0, night: bool = false) -> Dictionary:
+	var ps: Dictionary = Species.get_species(pred)
+	var qs: Dictionary = Species.get_species(prey)
+	var dt := 1.0 / 60.0
+	var pv := 0.0
+	var qv := 0.0
+	var p_stam := float(ps["stamina_pool"])
+	var q_stam := float(qs["stamina_pool"])
+	var t := 0.0
+	var min_gap := gap
+	while t < 25.0:
+		if t > 12.0:
+			break # raptor hunt give-up window (9-15s by hunger); mid value
+		var p_top := Species.sprint_top(pred) * (1.06 if night else 1.0) if p_stam > 0.0 else float(ps["top_speed"])
+		var q_top := (Species.sprint_top(prey, prey_scale) if q_stam > 0.0 else float(qs["top_speed"]) * prey_scale) * prey_zigzag
+		pv = move_toward(pv, p_top, float(ps["accel"]) * dt)
+		qv = move_toward(qv, q_top, float(qs["accel"]) * dt)
+		if pv > float(ps["top_speed"]):
+			p_stam = maxf(0.0, p_stam - float(ps["stamina_drain"]) * dt)
+		if qv > float(qs["top_speed"]) * prey_scale:
+			q_stam = maxf(0.0, q_stam - float(qs["stamina_drain"]) * dt)
+		gap += (qv - pv) * dt
+		min_gap = minf(min_gap, gap)
+		t += dt
+		if gap < 2.6:
+			return {"caught": true, "time_s": t, "min_gap_m": min_gap}
+		if gap > 90.0:
+			break
+	return {"caught": false, "time_s": t, "min_gap_m": min_gap, "final_gap_m": gap}
+
+func debug_species_checks() -> Dictionary:
+	var t := Species.TABLE
+	var compy_catches := 0
+	var compy_trials := 0
+	for gap in [14.0, 20.0, 26.0, 32.0, 40.0]:
+		for zz in [0.88, 0.94, 1.0]:
+			compy_trials += 1
+			if bool(_chase_sim("raptor", "compy", 1.0, gap, zz)["caught"]):
+				compy_catches += 1
+	var gore_dmg := Species.damage_taken("raptor", float(t["trike"]["damage"]))
+	var bite_para := Species.damage_taken("para", float(t["raptor"]["damage"]))
+	var bite_trike := Species.damage_taken("trike", float(t["raptor"]["damage"]))
+	# Wild individuals actually carry table stats?
+	var wild_ok := true
+	for d in wild:
+		var st: Dictionary = Species.get_species(d["species"])
+		if float(d["hp"]) > float(st["hp"]) + 0.01 or float(d["hunger"]) > float(st["hunger_cap"]) + 0.01:
+			wild_ok = false
+	return {
+		"table": t,
+		"sprint_tops": {"para_adult": Species.sprint_top("para"),
+			"para_hatchling": Species.sprint_top("para", float(Species.STAGE_SPEED_MULT[0])),
+			"trike": Species.sprint_top("trike"), "compy": Species.sprint_top("compy"),
+			"raptor": Species.sprint_top("raptor"), "raptor_night": Species.sprint_top("raptor") * 1.06},
+		"distinct": {
+			# Raptor out-sprints young para + everyone else; a grown para
+			# (adult sprint 11.8) outruns it — growth is the escape.
+			"raptor_fastest_vs_young": Species.sprint_top("raptor") > Species.sprint_top("para", float(Species.STAGE_SPEED_MULT[0]))
+				and Species.sprint_top("raptor") > Species.sprint_top("compy")
+				and Species.sprint_top("compy") > Species.sprint_top("trike"),
+			"trike_tankiest": float(t["trike"]["hp"]) > float(t["para"]["hp"])
+				and float(t["trike"]["armour"]) > float(t["raptor"]["armour"]),
+			"compy_quickest": float(t["compy"]["accel"]) > float(t["raptor"]["accel"])
+				and float(t["compy"]["turn_low"]) > float(t["para"]["turn_low"]),
+			"drains_all_differ": float(t["para"]["thirst_drain"]) != float(t["trike"]["thirst_drain"])
+				and float(t["compy"]["hunger_drain"]) != float(t["raptor"]["hunger_drain"])
+				and float(t["raptor"]["hunger_drain"]) > float(t["para"]["hunger_drain"]),
+			"raptor_low_endurance": float(t["raptor"]["stamina_pool"]) / float(t["raptor"]["stamina_drain"])
+				< float(t["para"]["stamina_pool"]) / float(t["para"]["stamina_drain"]),
+		},
+		"chase_raptor_vs_hatchling_30m": _chase_sim("raptor", "para", float(Species.STAGE_SPEED_MULT[0]), 30.0),
+		"chase_raptor_vs_hatchling_18m": _chase_sim("raptor", "para", float(Species.STAGE_SPEED_MULT[0]), 18.0),
+		"chase_raptor_vs_adult_25m": _chase_sim("raptor", "para", 1.0, 25.0),
+		"chase_raptor_vs_adult_25m_night": _chase_sim("raptor", "para", 1.0, 25.0, 1.0, true),
+		"compy_catch_rate": "%d/%d" % [compy_catches, compy_trials],
+		"trike_gore_vs_raptor": {"dmg_per_gore": gore_dmg,
+			"gores_to_drive_off": ceilf(float(t["raptor"]["hp"]) * (1.0 - float(t["raptor"]["flee_threshold"])) / gore_dmg),
+			"gores_to_kill": ceilf(float(t["raptor"]["hp"]) / gore_dmg)},
+		"raptor_bite": {"vs_para": bite_para, "vs_trike": bite_trike,
+			"bites_to_kill_hatchling": ceilf(hp_max() / bite_para)},
+		"wild_stats_from_table": wild_ok,
+		"player": {"hp_max": hp_max(), "hunger_cap": hunger_cap(),
+			"thirst_cap": thirst_cap(), "stamina_pool": stamina_pool()},
+	}
+
 ## Verification: movement numbers as assertions (v0.2.4).
 func debug_movement_checks() -> Dictionary:
-	# Accel sim: hatchling stage_s 0.55, accel 15/0.55, top 5.2
+	var pst := P()
+	var hatch_top := float(pst["top_speed"]) * float(Species.STAGE_SPEED_MULT[0])
+	# Accel sim: hatchling stage_s 0.55, species accel, hatchling top speed
 	var vel := Vector3.ZERO
-	var desired := Vector3(0, 0, -5.2)
+	var desired := Vector3(0, 0, -hatch_top)
 	var t_full := 0.0
 	var dt := 1.0 / 60.0
 	for i in 240:
-		vel = vel.move_toward(desired, (15.0 / 0.55) * dt)
+		vel = vel.move_toward(desired, (float(pst["accel"]) / 0.55) * dt)
 		t_full += dt
-		if vel.length() >= 5.19:
+		if vel.length() >= hatch_top - 0.01:
 			break
-	# Stop distance from sprint top speed (adult-ish 8.6*1.55), decel 19/1.05
-	var v := 8.6 * 1.55
+	# Stop distance from elder sprint top, species decel
+	var v := Species.sprint_top("para", float(Species.STAGE_SPEED_MULT[3]))
 	var stop_d := 0.0
 	for i in 600:
 		if v <= 0.01:
 			break
 		stop_d += v * dt
-		v = maxf(0.0, v - (19.0 / 1.05) * dt)
+		v = maxf(0.0, v - (float(pst["decel"]) / 1.05) * dt)
 	# Diagonal == cardinal: normalized keys
 	var diag := Vector2(1, -1).normalized().length()
 	return {
@@ -727,8 +855,8 @@ func debug_movement_checks() -> Dictionary:
 		"joy_deadzone_frac": shape_input_mag(0.10),
 		"joy_rim_frac": shape_input_mag(1.0),
 		"diagonal_len": diag,
-		"top_speeds_by_stage": [5.2, 6.33, 7.47, 8.6],
-		"sprint_top_elder": 8.6 * 1.55,
+		"top_speeds_by_stage": [0, 1, 2, 3].map(func(i): return float(pst["top_speed"]) * float(Species.STAGE_SPEED_MULT[i])),
+		"sprint_top_elder": Species.sprint_top("para", float(Species.STAGE_SPEED_MULT[3])),
 		"colliders": colliders.size(),
 		"player_vel": player_vel, "player_speed_now": player_speed_now,
 		"cam_fov": cam.fov if cam != null else -1.0,
@@ -801,23 +929,24 @@ func _update_player(delta: float) -> void:
 	if Input.is_key_pressed(KEY_E) or Input.is_key_pressed(KEY_SPACE):
 		try_eat_drink()
 	var stage_s: float = STAGE_SCALE[stage_idx()]
-	var base_speed := lerpf(5.2, 8.6, float(stage_idx()) / 3.0)
+	var pst := P()
+	var base_speed := float(pst["top_speed"]) * float(Species.STAGE_SPEED_MULT[stage_idx()])
 	var mag := shape_input_mag(clampf(input.length(), 0.0, 1.0))
 	var want_sprint: bool = ((overlay != null and bool(overlay.sprint_held)) or Input.is_key_pressed(KEY_SHIFT)) and mag > 0.05
 	if stamina <= 0.5:
 		sprint_lockout = true
-	if sprint_lockout and stamina > 22.0:
+	if sprint_lockout and stamina > stamina_pool() * 0.22:
 		sprint_lockout = false
 	var sprinting := want_sprint and not sprint_lockout
 	sprint_amt = lerpf(sprint_amt, 1.0 if sprinting else 0.0, damp_k(3.2, delta))
 	if sprinting:
-		stamina = maxf(0.0, stamina - delta * (10.0 + 8.0 * sprint_amt))
+		stamina = maxf(0.0, stamina - delta * float(pst["stamina_drain"]) * (0.6 + 0.4 * sprint_amt))
 	# Desired velocity (input direction, not facing: body turns to catch up)
 	var desired := Vector3.ZERO
 	if mag > 0.0:
 		var move_yaw := input_move_yaw(input)
 		var dir := Vector3(-sin(move_yaw), 0, -cos(move_yaw))
-		var top := base_speed * mag * (1.0 + 0.55 * sprint_amt)
+		var top := base_speed * mag * (1.0 + (float(pst["sprint_mult"]) - 1.0) * sprint_amt)
 		# Slope: uphill costs, downhill gives a little
 		var ahead_h := height_at(player_pos.x + dir.x * 2.2, player_pos.z + dir.z * 2.2)
 		var slope := (ahead_h - height_at(player_pos.x, player_pos.z)) / 2.2
@@ -825,13 +954,14 @@ func _update_player(delta: float) -> void:
 		# Water drag: shallow wading, deep swim-slow + stamina drain
 		var ground_h := height_at(player_pos.x, player_pos.z)
 		if ground_h < WATER_Y - 0.7:
-			top *= 0.45
+			top *= float(pst["swim_mult"]) # para is a strong swimmer
 			stamina = maxf(0.0, stamina - delta * 6.0)
 		elif ground_h < WATER_Y + 0.12:
-			top *= 0.80
+			top *= float(pst["wade_mult"])
 		desired = dir * top
 		# Turn body toward travel: nimble at low speed, weightier at sprint
-		var turn_rate := lerpf(6.0, 2.7, clampf(player_speed_now / (base_speed * 1.55), 0.0, 1.0))
+		var turn_rate := lerpf(float(pst["turn_low"]), float(pst["turn_high"]),
+			clampf(player_speed_now / (base_speed * float(pst["sprint_mult"])), 0.0, 1.0))
 		var dyaw := wrapf(move_yaw - player_yaw, -PI, PI)
 		var step := clampf(dyaw, -turn_rate * delta, turn_rate * delta)
 		player_yaw += step
@@ -839,12 +969,12 @@ func _update_player(delta: float) -> void:
 	else:
 		player_lean = lerpf(player_lean, 0.0, damp_k(6.0, delta))
 	# Acceleration curves: brisk launch, firm stop, no ice
-	var accel := 15.0 / stage_s if desired.length() > player_vel.length() else 19.0 / stage_s
+	var accel := (float(pst["accel"]) if desired.length() > player_vel.length() else float(pst["decel"])) / stage_s
 	var prev_speed := player_vel.length()
 	player_vel = player_vel.move_toward(desired, accel * delta)
 	player_pitch = lerpf(player_pitch, clampf((player_vel.length() - prev_speed) / maxf(delta, 0.001) * -0.006, -0.10, 0.08), damp_k(5.0, delta))
 	player_pos += player_vel * delta
-	player_pos = _collide(player_pos, 0.55 * stage_s)
+	player_pos = _collide(player_pos, float(pst["radius"]) * stage_s)
 	# Soft world bounds: push-back force inside the rim, hard clamp at edge
 	var d := Vector2(player_pos.x, player_pos.z).length()
 	if d > WORLD_R - 8.0:
@@ -866,6 +996,15 @@ func _update_player(delta: float) -> void:
 	graze_amt = maxf(0.0, graze_amt - delta * 0.8)
 	_place(player_parts, player_pos, player_yaw, stage_s)
 	DinoModel.update_anim(player_parts, player_speed_now, delta, 0.0)
+	# Keen para senses: hear/smell raptors before you see them.
+	sense_warning = ""
+	for wd in wild:
+		if wd["species"] == "raptor":
+			var rd := Vector2(wd["pos"].x - player_pos.x, wd["pos"].z - player_pos.z).length()
+			if rd < float(pst["hearing"]):
+				sense_warning = "You hear a raptor close by!"
+			elif rd < float(pst["sight"]):
+				sense_warning = "Raptor scent on the wind…"
 	if _near_water(player_pos):
 		prompt = "Tap DRINK"
 	elif _nearest_fern_dist() < 4.6:
@@ -886,14 +1025,16 @@ func _nearest_fern_dist() -> float:
 func _update_stats(delta: float) -> void:
 	if dead_t > 0.0:
 		return
-	hunger = maxf(0.0, hunger - delta * 0.55)
-	thirst = maxf(0.0, thirst - delta * 0.75)
+	var pst := P()
+	hunger = maxf(0.0, hunger - delta * float(pst["hunger_drain"]))
+	thirst = maxf(0.0, thirst - delta * float(pst["thirst_drain"])) # para thirsts fast
 	if sprint_amt < 0.15:
-		stamina = minf(100.0, stamina + delta * (11.0 if player_speed_now < 1.0 else 5.0))
+		stamina = minf(stamina_pool(), stamina + delta *
+			(float(pst["stamina_regen_idle"]) if player_speed_now < 1.0 else float(pst["stamina_regen_move"])))
 	if hunger <= 0.0 or thirst <= 0.0:
 		hp -= delta * 2.2
-	elif hunger > 45.0 and thirst > 45.0:
-		hp = minf(100.0, hp + delta * 1.1)
+	elif hunger > hunger_cap() * 0.45 and thirst > thirst_cap() * 0.45:
+		hp = minf(hp_max(), hp + delta * 1.1)
 	if hp <= 0.0:
 		hp = 0.0
 		dead_t = 2.4
@@ -902,9 +1043,10 @@ func _update_stats(delta: float) -> void:
 func _respawn() -> void:
 	dead_t = 0.0
 	growth = maxf(0.0, growth * 0.5)
-	hp = 100.0
-	hunger = 80.0
-	thirst = 80.0
+	hp = hp_max()
+	hunger = hunger_cap() * 0.8
+	thirst = thirst_cap() * 0.8
+	stamina = stamina_pool()
 	player_pos = Vector3(24, 0, 30)
 	player_pos.y = height_at(player_pos.x, player_pos.z)
 	player_y_smooth = player_pos.y
@@ -923,6 +1065,16 @@ func _update_wild(delta: float) -> void:
 	for d in wild:
 		d["state_t"] = float(d["state_t"]) - delta
 		d["bite_cd"] = maxf(0.0, float(d["bite_cd"]) - delta)
+		d["atk_cd"] = maxf(0.0, float(d["atk_cd"]) - delta)
+		d["flee_t"] = maxf(0.0, float(d["flee_t"]) - delta)
+		# Metabolism: every species drains at its own rate (v0.3.2).
+		var wst: Dictionary = Species.get_species(d["species"])
+		d["hunger"] = maxf(0.0, float(d["hunger"]) - delta * float(wst["hunger_drain"]))
+		d["thirst"] = maxf(0.0, float(d["thirst"]) - delta * float(wst["thirst_drain"]))
+		if d["species"] != "raptor" and String(d["state"]) == "graze":
+			d["hunger"] = minf(float(wst["hunger_cap"]), float(d["hunger"]) + delta * 3.0)
+		if _near_water(d["pos"]):
+			d["thirst"] = float(wst["thirst_cap"])
 		var pos: Vector3 = d["pos"]
 		var species: String = d["species"]
 		var to_player := Vector2(player_pos.x - pos.x, player_pos.z - pos.z)
@@ -943,7 +1095,24 @@ func _update_wild(delta: float) -> void:
 				if dd < threat_d:
 					threat_d = dd
 					threat = o["pos"]
-		var flee_r := 26.0 if species == "trike" else 17.0
+		var hst: Dictionary = Species.get_species(species)
+		# Detection: bold trike lets threats closer; alert compy bolts early.
+		var flee_r := float(hst["sight"]) * lerpf(0.65, 0.40, float(hst["boldness"]))
+		# Trike herd defence: gore any raptor that comes within horn range.
+		if species == "trike" and threat_d < 4.6 and float(d["atk_cd"]) <= 0.0:
+			for o in wild:
+				if o["species"] == "raptor" and Vector2(o["pos"].x - pos.x, o["pos"].z - pos.z).length() < 4.6:
+					d["atk_cd"] = float(hst["attack_cd"])
+					d["anim_override"] = "attack"
+					d["anim_override_t"] = 0.85
+					o["hp"] = float(o["hp"]) - Species.damage_taken("raptor", float(hst["damage"]))
+					var kaway := Vector3(o["pos"].x - pos.x, 0, o["pos"].z - pos.z).normalized()
+					o["vel"] = kaway * (float(hst["mass"]) / float(Species.get_species("raptor")["mass"])) * 0.16
+					o["flee_t"] = 4.0
+					o["hunt_t"] = -8.0
+					if dist_player < 60.0:
+						_show_toast("The Triceratops gored a raptor!")
+					break
 		if started and stage_idx() >= 2 and species == "compy" and dist_player < 12.0:
 			threat = player_pos
 			threat_d = dist_player
@@ -953,25 +1122,32 @@ func _update_wild(delta: float) -> void:
 			if species == "compy":
 				away = away.rotated(sin(time_alive * 3.1 + float(d["phase"])) * 0.7)
 			desired = Vector3(away.x, 0, away.y)
-			speed = 7.6 if species == "trike" else 8.8
-		elif night and species == "trike":
+			# Flee at sprint top while stamina lasts, else cruise top.
+			speed = Species.sprint_top(species, float(d["scale"])) if float(d["stamina"]) > 1.0 else float(hst["top_speed"]) * float(d["scale"])
+		elif night and float(hst["night_activity"]) < 0.5:
 			d["state"] = "rest"
 			speed = 0.0
 			graze_target = 0.35
 		else:
 			if float(d["state_t"]) <= 0.0:
-				d["state"] = "wander" if rng.randf() < 0.55 else "graze"
+				var hungry_frac := float(d["hunger"]) / float(hst["hunger_cap"])
+				d["state"] = "wander" if rng.randf() < lerpf(0.25, 0.60, hungry_frac) else "graze"
 				d["state_t"] = rng.randf_range(2.5, 6.0)
 				if d["state"] == "wander":
-					var a := rng.randf() * TAU
-					var t := pos + Vector3(cos(a) * rng.randf_range(8, 30), 0, sin(a) * rng.randf_range(8, 30))
+					var t: Vector3
+					if float(d["thirst"]) < float(hst["thirst_cap"]) * 0.35:
+						var la := atan2(pos.z - LAKE_C.z, pos.x - LAKE_C.x)
+						t = LAKE_C + Vector3(cos(la), 0, sin(la)) * (LAKE_R + 7.0) # to the shore
+					else:
+						var a := rng.randf() * TAU
+						t = pos + Vector3(cos(a) * rng.randf_range(8, 30), 0, sin(a) * rng.randf_range(8, 30))
 					if Vector2(t.x, t.z).length() < WORLD_R - 12 and height_at(t.x, t.z) > 0.3:
 						d["target"] = t
 			if d["state"] == "wander":
 				var to_t := Vector2(d["target"].x - pos.x, d["target"].z - pos.z)
 				if to_t.length() > 2.0:
 					desired = Vector3(to_t.normalized().x, 0, to_t.normalized().y)
-					speed = 2.6 if species == "trike" else 3.6
+					speed = float(hst["wander_speed"]) * float(d["scale"])
 				else:
 					d["state"] = "graze"
 			else:
@@ -982,7 +1158,12 @@ func _update_raptor(d: Dictionary, delta: float, night: bool, dist_player: float
 	var pos: Vector3 = d["pos"]
 	var desired := Vector3.ZERO
 	var speed := 0.0
-	var aggro_r := 62.0 if night else 44.0
+	var rst: Dictionary = Species.get_species("raptor")
+	# Senses: sight by day, smell + night boldness after dark; a hungry
+	# raptor ranges further (aggression scaled by empty stomach).
+	var hunger_frac := 1.0 - float(d["hunger"]) / float(rst["hunger_cap"])
+	var aggro_r := float(rst["sight"]) * (float(rst["night_activity"]) if night else 1.0)
+	aggro_r = maxf(aggro_r, float(rst["smell"]) * 0.62) * lerpf(0.85, 1.20, hunger_frac)
 	# Choose prey: player if close/small, else nearest compy
 	var prey_pos := Vector3.INF
 	var prey_d := 1e9
@@ -998,10 +1179,28 @@ func _update_raptor(d: Dictionary, delta: float, night: bool, dist_player: float
 				if dd < prey_d:
 					prey_d = dd
 					prey_pos = o["pos"]
-	if prey_d < aggro_r and not _in_deep_water(prey_pos):
+	if float(d["flee_t"]) > 0.0 or float(d["hp"]) < float(rst["hp"]) * float(rst["flee_threshold"]):
+		# Gored/kicked off or badly hurt: break away and recover.
+		d["state"] = "flee"
+		var threat_pos := player_pos
+		var td := 1e9
+		for o in wild:
+			if o["species"] == "trike":
+				var dd := Vector2(o["pos"].x - pos.x, o["pos"].z - pos.z).length()
+				if dd < td:
+					td = dd
+					threat_pos = o["pos"]
+		var away := Vector2(pos.x - threat_pos.x, pos.z - threat_pos.z).normalized()
+		desired = Vector3(away.x, 0, away.y)
+		speed = Species.sprint_top("raptor", float(d["scale"])) if float(d["stamina"]) > 1.0 else float(rst["top_speed"])
+		if float(d["hp"]) < float(rst["hp"]) * float(rst["flee_threshold"]):
+			d["hp"] = minf(float(rst["hp"]), float(d["hp"]) + delta * 1.5) # lick wounds
+	elif prey_d < aggro_r and not _in_deep_water(prey_pos):
 		d["state"] = "hunt"
 		d["hunt_t"] = float(d["hunt_t"]) + delta
-		if float(d["hunt_t"]) > 13.0:
+		# Endurance is the raptor's weakness: burst ends with its stamina,
+		# sooner when well-fed, later when starving.
+		if float(d["hunt_t"]) > lerpf(9.0, 15.0, hunger_frac) or float(d["stamina"]) <= 0.5:
 			d["state"] = "prowl"
 			d["hunt_t"] = -6.0 # cooldown before hunting again
 		else:
@@ -1011,16 +1210,21 @@ func _update_raptor(d: Dictionary, delta: float, night: bool, dist_player: float
 				lead += Vector3(-sin(player_yaw), 0, -cos(player_yaw)) * player_speed_now * 0.35
 			var to_p := Vector2(lead.x - pos.x, lead.z - pos.z)
 			desired = Vector3(to_p.normalized().x, 0, to_p.normalized().y)
-			speed = 9.6 if night else 8.9
+			speed = Species.sprint_top("raptor", float(d["scale"])) * (1.06 if night else 1.0)
+			if float(d["stamina"]) <= 1.0:
+				speed = float(rst["top_speed"]) * float(d["scale"])
 			if prey_d < 2.6 and float(d["bite_cd"]) <= 0.0:
-				d["bite_cd"] = 1.1
+				d["bite_cd"] = float(rst["attack_cd"])
 				d["anim_override"] = "attack"
 				d["anim_override_t"] = 0.85
 				if prey_is_player:
-					hp = maxf(0.0, hp - 9.0)
+					hp = maxf(0.0, hp - Species.damage_taken("para", float(rst["damage"])))
+					var kb := Vector3(player_pos.x - pos.x, 0, player_pos.z - pos.z).normalized()
+					player_vel += kb * float(rst["damage"]) * 0.06 # light predator, small shove
 					_show_toast("A raptor bit you! Run!")
 				else:
 					_kill_prey(prey_pos)
+					d["hunger"] = float(rst["hunger_cap"]) # fed: stops hunting
 					d["hunt_t"] = -8.0
 	else:
 		d["hunt_t"] = minf(0.0, float(d["hunt_t"]) + delta)
@@ -1034,7 +1238,7 @@ func _update_raptor(d: Dictionary, delta: float, night: bool, dist_player: float
 		var to_t := Vector2(d["target"].x - pos.x, d["target"].z - pos.z)
 		if to_t.length() > 2.5:
 			desired = Vector3(to_t.normalized().x, 0, to_t.normalized().y)
-			speed = 3.4
+			speed = float(rst["wander_speed"]) * float(d["scale"])
 	_move_dino(d, desired, speed, 0.0, delta)
 
 func _kill_prey(at: Vector3) -> void:
@@ -1046,6 +1250,7 @@ func _kill_prey(at: Vector3) -> void:
 			return
 
 func _move_dino(d: Dictionary, desired: Vector3, speed: float, graze_target: float, delta: float) -> void:
+	var st: Dictionary = Species.get_species(d["species"])
 	var pos: Vector3 = d["pos"]
 	# Separation from neighbours
 	var sep := Vector3.ZERO
@@ -1054,25 +1259,26 @@ func _move_dino(d: Dictionary, desired: Vector3, speed: float, graze_target: flo
 			continue
 		var diff := Vector2(pos.x - o["pos"].x, pos.z - o["pos"].z)
 		var dd := diff.length()
-		if dd > 0.01 and dd < 3.4:
-			sep += Vector3(diff.normalized().x, 0, diff.normalized().y) * (3.4 - dd) * 0.55
+		var sep_r := float(st["radius"]) + float(Species.get_species(o["species"])["radius"]) + 2.2
+		if dd > 0.01 and dd < sep_r:
+			sep += Vector3(diff.normalized().x, 0, diff.normalized().y) * (sep_r - dd) * 0.55
 	if started:
 		var diffp := Vector2(pos.x - player_pos.x, pos.z - player_pos.z)
 		if diffp.length() > 0.01 and diffp.length() < 2.6 and d["species"] != "raptor":
 			sep += Vector3(diffp.normalized().x, 0, diffp.normalized().y) * 0.8
 	var want_vel := desired * speed + sep * 2.2
-	if _in_deep_water(pos):
-		want_vel *= 0.5
-	# Accel curves per urgency: hunters/fleeing launch hard, wander ambles.
-	var accel := 4.5
-	if speed > 7.0:
-		accel = 11.0
-	elif speed > 4.0:
-		accel = 7.0
+	var ground_h := height_at(pos.x, pos.z)
+	if ground_h < WATER_Y - 0.7:
+		want_vel *= float(st["swim_mult"])
+	elif ground_h < WATER_Y + 0.12:
+		want_vel *= float(st["wade_mult"])
+	# Species accel, scaled by urgency: wander ambles, flight/hunt launches.
+	var urgency := clampf(speed / maxf(Species.sprint_top(d["species"], float(d["scale"])), 0.1), 0.0, 1.0)
+	var accel := float(st["accel"]) * lerpf(0.35, 1.0, urgency)
 	var vel: Vector3 = d["vel"]
 	vel = vel.move_toward(want_vel, accel * delta)
 	pos += vel * delta
-	pos = _collide(pos, 0.6 * float(d["scale"]) if d["species"] != "compy" else 0.25)
+	pos = _collide(pos, float(st["radius"]) * float(d["scale"]))
 	# Soft bounds steering, then hard clamp
 	var dist_c := Vector2(pos.x, pos.z).length()
 	if dist_c > WORLD_R - 10.0:
@@ -1086,9 +1292,16 @@ func _move_dino(d: Dictionary, desired: Vector3, speed: float, graze_target: flo
 	d["vel"] = vel
 	var spd := Vector2(vel.x, vel.z).length()
 	d["speed_now"] = spd
+	# Wild stamina: sprinting drains the pool, anything else refills it.
+	if spd > float(st["top_speed"]) * float(d["scale"]):
+		d["stamina"] = maxf(0.0, float(d["stamina"]) - delta * float(st["stamina_drain"]))
+	else:
+		d["stamina"] = minf(float(st["stamina_pool"]), float(d["stamina"]) + delta *
+			(float(st["stamina_regen_idle"]) if spd < 1.0 else float(st["stamina_regen_move"])))
 	if spd > 0.4:
 		var target_yaw := atan2(-vel.x, -vel.z)
-		var turn_rate := lerpf(5.0, 2.4, clampf(spd / 9.0, 0.0, 1.0))
+		var turn_rate := lerpf(float(st["turn_low"]), float(st["turn_high"]),
+			clampf(spd / maxf(Species.sprint_top(d["species"], float(d["scale"])), 0.1), 0.0, 1.0))
 		var dyaw := wrapf(target_yaw - float(d["yaw"]), -PI, PI)
 		d["yaw"] = float(d["yaw"]) + clampf(dyaw, -turn_rate * delta, turn_rate * delta)
 	d["phase"] = float(d["phase"]) + spd * delta * (2.5 / float(d["scale"]))

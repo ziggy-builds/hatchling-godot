@@ -24,6 +24,7 @@ await call('get_project_info', { projectPath: proj });
 await call('validate_script', { projectPath: proj, scriptPath: 'scripts/main3d.gd' });
 await call('validate_script', { projectPath: proj, scriptPath: 'scripts/overlay3d.gd' });
 await call('validate_script', { projectPath: proj, scriptPath: 'scripts/dino_model.gd' });
+await call('validate_script', { projectPath: proj, scriptPath: 'scripts/species.gd' });
 await call('run_project', { projectPath: proj, headless: true, waitForBridge: true });
 await sleep(1500);
 await call('game_eval', { code: 'var s = get_tree().current_scene\ns.start_game()\nreturn s.debug_state()' });
@@ -41,6 +42,7 @@ await call('game_eval', { code: 'var s = get_tree().current_scene\nvar sp = s.pl
 await sleep(1200);
 await call('game_eval', { code: 'var s = get_tree().current_scene\nreturn {"speed_after_release_1p2s": s.player_speed_now, "checks": s.debug_checks(), "move": s.debug_movement_checks()}' });
 await call('game_eval', { code: 'var s = get_tree().current_scene\nreturn s.debug_dino_checks()' });
+await call('game_eval', { code: 'var s = get_tree().current_scene\nvar r = s.debug_species_checks()\nr.erase("table")\nreturn r' });
 await call('get_debug_output', {});
 await call('stop_project', {});
 clearTimeout(timeout); server.kill(); process.exit(0);

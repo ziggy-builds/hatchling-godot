@@ -2,6 +2,7 @@ extends Control
 ## HUD + touch controls for Hatchling 3D. Drawn in code; talks to main via `game`.
 
 var game: Node = null
+const Species := preload("res://scripts/species.gd")
 var joy_active := false
 var joy_id := -1
 var joy_origin := Vector2.ZERO
@@ -124,37 +125,37 @@ func _draw() -> void:
 		draw_rect(Rect2(Vector2.ZERO, vp), Color(0.04, 0.10, 0.07, 0.55))
 		_center_text(vp.x * 0.5, vp.y * 0.30, "HATCHLING", 64, Color(0.95, 0.85, 0.55), vp.x)
 		_center_text(vp.x * 0.5, vp.y * 0.30 + 44, "Godot 3D  ·  Jurassic Valley", 24, Color(0.85, 0.92, 0.80), vp.x)
-		var lines := [
-			"Hatch. Grow. Survive.",
-			"",
-			"You are a young Parasaurolophus.",
-			"Eat ferns to grow through 4 stages.",
-			"Drink at the lake shore.",
-			"Watch the tree line — raptors hunt at dusk.",
-			"",
-			"Left thumb: move   Right thumb: camera",
-		]
-		var y := vp.y * 0.42
-		for line in lines:
-			_center_text(vp.x * 0.5, y, line, 19, Color(0.92, 0.95, 0.88), vp.x)
-			y += 27
-		btn_play = Rect2(vp.x * 0.5 - 110, vp.y * 0.72, 220, 62)
+		_center_text(vp.x * 0.5, vp.y * 0.40, "Hatch. Grow. Survive.  Left thumb: move · Right thumb: camera", 16, Color(0.92, 0.95, 0.88), vp.x)
+		# Species cards (v0.3.2): who is who in the valley, from the table.
+		var card_y := vp.y * 0.445
+		for id in ["para", "trike", "compy", "raptor"]:
+			var st: Dictionary = Species.get_species(id)
+			var col := Color(0.55, 0.90, 0.55) if id == "para" else (Color(0.95, 0.55, 0.45) if id == "raptor" else Color(0.90, 0.92, 0.85))
+			_center_text(vp.x * 0.5, card_y, "%s — %s" % [st["name"], st["role"]], 17, col, vp.x - 16)
+			_center_text(vp.x * 0.5, card_y + 19, "+ %s" % st["strengths"], 13, Color(0.82, 0.90, 0.80), vp.x - 16)
+			_center_text(vp.x * 0.5, card_y + 36, "− %s" % st["weaknesses"], 13, Color(0.92, 0.80, 0.72), vp.x - 16)
+			card_y += 58
+		btn_play = Rect2(vp.x * 0.5 - 110, vp.y * 0.80, 220, 62)
 		draw_rect(btn_play, Color(0.16, 0.42, 0.20, 0.95))
 		draw_rect(btn_play, Color(0.95, 0.85, 0.55), false, 3.0)
 		_center_text(btn_play.position.x + 110, btn_play.position.y + 41, "PLAY", 30, Color.WHITE, 220)
-		_version_pill(Vector2(vp.x * 0.5, vp.y - 34), "HATCHLING Godot 3D  v0.3.1", 20)
+		_version_pill(Vector2(vp.x * 0.5, vp.y - 34), "HATCHLING Godot 3D  v0.3.2", 20)
 		return
 
 	# Stat bars top-left
 	var bw := minf(vp.x * 0.52, 230.0)
-	_bar(Rect2(14, 16, bw, 22), game.hp / 100.0, Color(0.75, 0.25, 0.22), "HP %d" % int(maxf(0.0, game.hp)))
-	_bar(Rect2(14, 42, bw, 22), game.hunger / 100.0, Color(0.35, 0.72, 0.30), "Food %d" % int(game.hunger))
-	_bar(Rect2(14, 68, bw, 22), game.thirst / 100.0, Color(0.25, 0.55, 0.90), "Water %d" % int(game.thirst))
-	_bar(Rect2(14, 94, bw, 22), game.stamina / 100.0, Color(0.92, 0.75, 0.25), "Stamina")
+	_bar(Rect2(14, 16, bw, 22), game.hp / game.hp_max(), Color(0.75, 0.25, 0.22), "HP %d" % int(maxf(0.0, game.hp)))
+	_bar(Rect2(14, 42, bw, 22), game.hunger / game.hunger_cap(), Color(0.35, 0.72, 0.30), "Food %d" % int(game.hunger))
+	_bar(Rect2(14, 68, bw, 22), game.thirst / game.thirst_cap(), Color(0.25, 0.55, 0.90), "Water %d" % int(game.thirst))
+	_bar(Rect2(14, 94, bw, 22), game.stamina / game.stamina_pool(), Color(0.92, 0.75, 0.25), "Stamina")
 	_bar(Rect2(14, 120, bw, 22), game.growth_frac(), Color(0.75, 0.55, 0.95),
 		"%s  ·  growth %d%%" % [game.stage_name(), int(game.growth_frac() * 100.0)])
 	draw_string(font, Vector2(14, 166), "Day %d   %s" % [game.day, game.clock_text()],
 		HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Color(1, 1, 1, 0.92))
+	draw_string(font, Vector2(14, 188), "Para: keen senses · deep stamina · thirsty",
+		HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color(0.85, 0.92, 0.80, 0.85))
+	if game.sense_warning != "":
+		_center_text(vp.x * 0.5, vp.y * 0.145, game.sense_warning, 19, Color(1.0, 0.72, 0.45, 0.97), vp.x - 24)
 	if game.toast != "":
 		var tw := font.get_string_size(game.toast, HORIZONTAL_ALIGNMENT_LEFT, -1, 22).x
 		var tsize := 22
@@ -203,4 +204,4 @@ func _draw() -> void:
 		draw_circle(hint, 52, Color(0.04, 0.10, 0.06, 0.26))
 		draw_arc(hint, 52, 0, TAU, 40, Color(1, 1, 1, 0.65), 3.0)
 		draw_circle(hint, 20, Color(0.10, 0.28, 0.14, 0.55))
-	_version_pill(Vector2(vp.x - 58, vp.y - 26), "v0.3.1", 18)
+	_version_pill(Vector2(vp.x - 58, vp.y - 26), "v0.3.2", 18)

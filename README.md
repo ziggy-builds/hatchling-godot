@@ -8,9 +8,27 @@ You are a young Parasaurolophus in a misty valley: eat ferns to grow through 4 s
 Utahraptors hunt at dusk. Triceratops herds graze and flee; Compsognathus zigzag away.
 4-minute day/night cycle with dawn gold, dusk orange, and moonlit nights.
 
-Version: v0.3.1
+Version: v0.3.2
 
 ## Changelog
+- v0.3.2 (2026-12-19, Cat: "Give each species unique stats making them
+  completely different, strengths, weaknesses, speed, hunger and thirst
+  drain"): data-driven species table (scripts/species.gd, single source
+  of truth) wired through ALL movement/AI/combat/metabolism — no leftover
+  per-species magic numbers. Para: balanced runner, keen senses (hearing
+  warning HUD), deep stamina, strong swimmer, weak kick (EAT button kicks
+  a close raptor), thirsts fast. Trike: 260 HP, 55% armour, 22-dmg horn
+  gore — herd defence actually gores raptors in range; slow, huge
+  appetite. Compy: fastest accel/turn, fragile, tiny stomach, alert at
+  night. Raptor: 10.5 m/s burst, 11-dmg bite, smell tracking, night
+  boldness, but ~5s endurance and always hungry. Wild dinos carry
+  hunger/thirst/stamina: herbivores graze to refill, seek the shore when
+  thirsty; hungry raptors range further and hunt longer, fed ones stop.
+  Title screen shows species cards (+/− traits); HUD trait line + sense
+  warning. Balance sims (debug_species_checks, real table numbers):
+  raptor catches a straight-running hatchling from 18m in ~11.9s but not
+  from 30m; adult para always escapes; compy caught 3/15 trials; trike
+  gore 19.8/hit drives a raptor off in 4. MCP-verified zero errors.
 - v0.3.1 (2026-12-19, Cat: "Left and right look camera is inverted"):
   horizontal orbit drag flipped to FPS-style look — drag right turns the
   VIEW right (cam_yaw decreases; the old sign orbited the camera body
@@ -63,6 +81,25 @@ Version: v0.3.1
   joystick darkened for bright ground; hatchling larger, camera closer.
 - v0.2.0: 3D Jurassic valley rebuild (2D preserved at tag `m1-2d`).
 
+## Species stats (v0.3.2, scripts/species.gd)
+| Stat | Parasaurolophus (you) | Triceratops | Compsognathus | Utahraptor |
+|---|---|---|---|---|
+| Role | Balanced runner | Armoured herd tank | Tiny zigzag snack | Burst night hunter |
+| Top speed / sprint | 7.6 / ×1.55 (11.8) | 5.4 / ×1.35 (7.3) | 6.2 / ×1.45 (9.0) | 7.0 / ×1.50 (10.5) |
+| Accel / turn (low→high) | 15 / 6.0→2.7 | 8 / 2.6→1.4 | 22 / 9.0→5.0 | 18 / 7.0→3.2 |
+| Stamina pool / drain | 120 / 14 | 160 / 20 | 70 / 10 | 90 / 17 (~5s burst) |
+| Wade / swim | 0.85 / 0.55 | 0.65 / 0.30 | 0.75 / 0.40 | 0.70 / 0.35 |
+| HP / damage / armour | 100 / 6 kick / 5% | 260 / 22 gore / 55% | 35 / 1 / 0% | 90 / 11 bite / 10% |
+| Mass | 2500 kg | 6000 kg | 3 kg | 70 kg |
+| Hunger cap / drain | 100 / 0.55 | 180 / 1.15 | 40 / 0.38 | 90 / 0.95 |
+| Thirst cap / drain | 100 / 0.80 | 150 / 0.85 | 35 / 0.30 | 70 / 0.60 |
+| Sight / smell / hearing | 70 / 40 / 55 | 45 / 25 / 35 | 40 / 30 / 60 | 48 / 85 / 50 |
+| Aggression / boldness / night | 0.10 / 0.40 / 0.70 | 0.35 / 0.80 / 0.35 | 0.05 / 0.15 / 1.15 | 0.90 / 0.85 / 1.35 |
+
+Player speed/HP scale by growth stage (speed ×0.68/0.84/1.0/1.12,
+HP ×0.70/0.85/1.0/1.15): a hatchling sprints 8.0 m/s, an adult 11.8 —
+growth is how you outrun raptors.
+
 ## Controls
 - Left thumb: floating joystick (move, camera-relative)
 - Right thumb drag: orbit camera
@@ -70,6 +107,7 @@ Version: v0.3.1
 - Desktop: WASD/arrows, Shift sprint, E/Space eat-drink, mouse drag orbit
 
 ## Architecture
+- `scripts/species.gd` — species stat table (single source of truth)
 - `scripts/main3d.gd` — world generation (procedural heightmap valley, lake, river,
   instanced jungle), player, wild AI state machines, day/night, camera
 - `scripts/dino_model.gd` — Quaternius CC0 rigged models (assets/dinos/*.glb)
