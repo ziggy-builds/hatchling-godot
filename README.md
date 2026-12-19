@@ -1,91 +1,45 @@
-# HATCHLING — Godot M1 (playable slice)
+# HATCHLING — Godot 3D
 
-Sibling Godot port of Cat's HTML Hatchling: Dinosaur Survival. The HTML game
-(`~/workspace/Hatchling-GreatRiver.html`) is untouched; this is a fresh
-Godot 4.8 project proving the engine pipeline with one playable region.
+Play: https://ziggy-builds.github.io/hatchling-godot/ (open in Chrome on phone; first load downloads the ~32MB engine, then cached)
 
-**Version:** v0.1.0 (shown on title screen and HUD)
+A 3D Jurassic-valley rebuild of the Hatchling Godot M1 slice — same scope, third-person.
+You are a young Parasaurolophus in a misty valley: eat ferns to grow through 4 stages
+(Hatchling → Juvenile → Adult → Elder), drink at the lake shore, and watch the tree line —
+Utahraptors hunt at dusk. Triceratops herds graze and flee; Compsognathus zigzag away.
+4-minute day/night cycle with dawn gold, dusk orange, and moonlit nights.
 
-## What's in M1
-
-- **World slice** (~6000×6000 units): Grassland with biome tint variation
-  (golden dry grass, deeper green near water), the Great Lake shore (sand
-  rim, sparkle), and a river flowing from the lake with animated current
-  glints. ~320 procedurally placed trees (lobe-cluster canopies on lifted
-  trunks, cast shadows), ~240 ferns/bushes (food, regrow after eating),
-  ~90 rocks. Y-sorted painter's order, mirroring the HTML 2.5D pass.
-  All art is original vector-style polygons drawn in code — no assets.
-- **Player:** Parasaurolophus hatchling. Grows Hatchling → Juvenile → Adult
-  → Elder by eating ferns. HUD bars: health, hunger, thirst, stamina,
-  growth, plus species/stage/day/clock readout and a minimap (lake, herd,
-  prey, raptors in red, you in yellow).
-- **Survival loop:** eat ferns (hunger + growth), drink at the shoreline,
-  sprint on stamina, wading slows you in water, starvation/dehydration
-  drains health, fed+watered regenerates. Death respawns a new hatchling
-  at half growth.
-- **Wild AI (32 dinos, state machines + separation steering):**
-  - *Triceratops* ×12 — two grazer herds; wander/graze, flee raptors,
-    shy from a big (Adult+) player, rest at night.
-  - *Compsognathus* ×15 — small prey; zigzag flee from raptors and player.
-  - *Utahraptor* ×5 — predators; stalk then burst-hunt compys and a small
-    player, lead their target, bite on contact, give up if outrun
-    (~9–14 s), break off if prey reaches deep water. More active/faster
-    at dusk and night. Eye-shine at night (amber predator, pale herbivore).
-- **Day/night:** 4-minute cycle, CanvasModulate tint keyframes
-  (night blue → dawn gold → noon → dusk orange), day counter, clock.
-- **Camera:** smooth follow with velocity lookahead, clamped to world.
-- **Title screen:** HATCHLING — Godot M1, controls summary, version marker.
+Version: v0.2.0
 
 ## Controls
-
-- **Touch:** floating joystick (left thumb, appears where you touch),
-  EAT/DRINK button, SPRINT button (hold). Context prompt shows when a fern
-  or shoreline is in reach.
-- **Keyboard:** WASD/arrows move, Shift sprint, E or Space eat/drink.
-- Portrait 412×915 design viewport, `canvas_items` stretch, GL Compatibility
-  renderer (web/Android friendly).
+- Left thumb: floating joystick (move, camera-relative)
+- Right thumb drag: orbit camera
+- EAT / DRINK button (context), SPRINT button
+- Desktop: WASD/arrows, Shift sprint, E/Space eat-drink, mouse drag orbit
 
 ## Architecture
+- `scripts/main3d.gd` — world generation (procedural heightmap valley, lake, river,
+  instanced jungle), player, wild AI state machines, day/night, camera
+- `scripts/dino_factory.gd` — original procedural dinosaur models from primitives
+  (Para crest, Trike frill/horns, raptor stripes + sickle claw) with code gait animation
+- `scripts/overlay3d.gd` — HUD, minimap, touch joystick/buttons, title screen
+- `scenes/main.tscn` — minimal root; everything else built in code
+- `verify_mcp.mjs` — repeatable MCP verification (validate, run headless, live-state asserts)
+- `legacy2d/` — the 2D M1 source, preserved. Also tagged `m1-2d` in git history.
 
-```
-hatchling-godot/
-  project.godot          412x915 portrait, GL Compatibility
-  scenes/main.tscn       Main (Node2D) + Camera2D + CanvasModulate + HUD layer
-  scripts/main.gd        world gen, player, AI, day/night, all drawing
-  scripts/overlay.gd     HUD: bars, minimap, joystick, prompts (screen space)
-  export_presets.cfg     Web preset -> export/web/index.html
-  verify_mcp.mjs         MCP verification client (validate/run/eval/stop)
-  export/web/            web export output (multi-file; see sizes below)
-```
+Renderer: GL Compatibility (web-safe), portrait 412×915, MSAA 2x, 0.85 render scale.
+Instancing: ~300 trees (+canopy layers), 46 palms, 200 ferns, 1600 grass tufts, 90 rocks
+via MultiMesh. Wild dinosaurs: 32 (12 trike / 15 compy / 5 raptor).
 
-The world is data-driven: trees/ferns/rocks/dinos are dictionaries in arrays,
-drawn each frame in `_draw()` culled to the camera view and Y-sorted.
-Debug hooks for MCP `game_eval`: `debug_state()`, `debug_force_eat()`,
-`start_game()` on the current scene.
+## Honest limits
+- Stylized-realism, not photoreal: original procedural models + fog/lighting/materials.
+  No external assets.
+- Built and verified headless (logic + live state via MCP). Visuals, joystick feel,
+  raptor fairness, and phone-web performance are unproven until played on device.
+- Web export is ~32MB across 9 files (engine wasm dominates), needs HTTP serving.
+- No sound, no save, no pause yet. One valley; other Hatchling biomes/species/systems
+  (storms, nesting, dynasty) are future passes.
 
-## Run / verify / export
-
-```bash
-# Headless run (this VM has no display)
-~/workspace/godot/godot --headless --path ~/workspace/godot/hatchling-godot
-
-# MCP verification (validate scripts, run, assert live state, stop)
-node ~/workspace/godot/hatchling-godot/verify_mcp.mjs
-
-# Web export (needs 4.8 export templates installed)
-~/workspace/godot/godot --headless --path ~/workspace/godot/hatchling-godot \
-  --export-release "Web" export/web/index.html
-```
-
-Web export is multi-file (HTML + JS + WASM + PCK) and much heavier than the
-single-file HTML games — see the M1 report for exact sizes. It needs to be
-served over HTTP (not file://) and is unproven in Cat's in-app viewer;
-test in Chrome on device.
-
-## Deliberately NOT in M1 (M2+ candidates)
-
-Other 4 biomes and the full 27k×18k world; the other 15 species; storm
-fronts/flash floods; herd migration; courtship/nesting/lineage/dynasty
-save; pack-AI roles; sound; save/continue; multiplayer (Colyseus is the
-ranked candidate from the free-connectors list). Archaeopteryx stays out,
-per Cat's standing order.
+## Run / export
+- Run: `godot --path .`
+- Web export: `godot --headless --path . --export-release Web export/web/index.html`
+  (thread support off — no COOP/COEP headers needed; GitHub Pages serves `docs/`)

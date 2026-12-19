@@ -21,8 +21,8 @@ async function call(name, args) {
   return text;
 }
 await call('get_project_info', { projectPath: proj });
-await call('validate_script', { projectPath: proj, scriptPath: 'scripts/main.gd' });
-await call('validate_script', { projectPath: proj, scriptPath: 'scripts/overlay.gd' });
+await call('validate_script', { projectPath: proj, scriptPath: 'scripts/main3d.gd' });
+await call('validate_script', { projectPath: proj, scriptPath: 'scripts/overlay3d.gd' });
 await call('run_project', { projectPath: proj, headless: true, waitForBridge: true });
 await sleep(1500);
 await call('game_eval', { code: 'var s = get_tree().current_scene\ns.start_game()\nreturn s.debug_state()' });
@@ -30,6 +30,7 @@ await sleep(3000);
 await call('game_eval', { code: 'var s = get_tree().current_scene\nreturn s.debug_state()' });
 await call('game_eval', { code: 'var s = get_tree().current_scene\nreturn s.debug_force_eat()' });
 await call('game_eval', { code: 'var s = get_tree().current_scene\ns.day_t = 0.85\nreturn s.debug_state()' });
+await call('game_eval', { code: 'var s = get_tree().current_scene\ns.debug_force_eat()\ns.debug_force_eat()\nreturn s.debug_state()' });
 await call('get_debug_output', {});
 await call('stop_project', {});
 clearTimeout(timeout); server.kill(); process.exit(0);

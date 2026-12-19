@@ -1,0 +1,867 @@
+extends Node3D
+## HATCHLING — Godot 3D (v0.2.0). Jurassic-valley rebuild of the 2D M1 slice.
+## Same scope: grow through 4 stages, eat/drink, trike herd + compy prey +
+## raptor hunters, day/night. Original procedural models/materials only.
+
+const DinoFactory := preload("res://scripts/dino_factory.gd")
+
+const WORLD_R := 195.0
+const LAKE_C := Vector3(-18, 0, -105)
+const LAKE_R := 52.0
+const WATER_Y := 0.15
+const STAGES := ["Hatchling", "Juvenile", "Adult", "Elder"]
+const STAGE_SCALE := [0.42, 0.68, 1.0, 1.18]
+const GROWTH_PER_STAGE := 100.0
+
+var rng := RandomNumberGenerator.new()
+var started := false
+var day := 1
+var day_t := 0.32 # 0=midnight .. 0.5=noon
+var toast := ""
+var toast_t := 0.0
+var prompt := ""
+
+# Player state
+var player_pos := Vector3(24, 0, 30)
+var player_yaw := 2.6
+var player_parts: Dictionary = {}
+var player_phase := 0.0
+var player_speed_now := 0.0
+var hp := 100.0
+var hunger := 82.0
+var thirst := 82.0
+var stamina := 100.0
+var growth := 0.0 # 0..300 across stages
+var graze_amt := 0.0
+var dead_t := 0.0
+
+# Camera
+var cam: Camera3D
+var cam_yaw := 2.6
+var cam_pitch := 0.42
+var cam_dist := 13.0
+
+# World
+var sun: DirectionalLight3D
+var env: WorldEnvironment
+var sky_mat: ProceduralSkyMaterial
+var ferns: Array = [] # {pos:Vector3, amount:float, idx:int}
+var fern_mm: MultiMesh
+var wild: Array = [] # dino dicts
+var overlay: Control
+var water_mat: StandardMaterial3D
+var time_alive := 0.0
+
+func stage_idx() -> int:
+	return clampi(int(growth / GROWTH_PER_STAGE), 0, 3)
+
+func stage_name() -> String:
+	return STAGES[stage_idx()]
+
+func growth_frac() -> float:
+	if stage_idx() >= 3:
+		return 1.0
+	return fmod(growth, GROWTH_PER_STAGE) / GROWTH_PER_STAGE
+
+func clock_text() -> String:
+	var mins := int(day_t * 24.0 * 60.0) % (24 * 60)
+	return "%02d:%02d" % [floori(mins / 60.0), mins % 60]
+
+func height_at(x: float, z: float) -> float:
+	var d := Vector2(x, z).length()
+	# Gentle rolling valley floor
+	var h := sin(x * 0.021) * cos(z * 0.017) * 1.6 + sin(x * 0.055 + z * 0.04) * 0.55
+	# Lake basin
+	var ld := Vector2(x - LAKE_C.x, z - LAKE_C.z).length()
+	if ld < LAKE_R + 26.0:
+		var t := clampf((LAKE_R + 26.0 - ld) / 40.0, 0.0, 1.0)
+		h = lerpf(h, -3.2, t * t)
+	# River channel running south-east from the lake
+	var river_d := absf((x - 6.0) * 0.83 - (z + 40.0) * 0.55)
+	if z > -70.0 and z < 150.0 and river_d < 9.0:
+		h = lerpf(h, -0.9, clampf((9.0 - river_d) / 7.0, 0.0, 1.0) * 0.85)
+	# Valley walls rising to the mountain ring
+	if d > 175.0:
+		var t := (d - 175.0) / 90.0
+		h += t * t * 46.0
+	return h
+
+func _ready() -> void:
+	rng.seed = 20261219
+	_build_environment()
+	_build_terrain()
+	_build_water()
+	_build_vegetation()
+	_build_mountains()
+	_spawn_player()
+	_spawn_wild()
+	cam = Camera3D.new()
+	cam.fov = 62.0
+	cam.far = 900.0
+	add_child(cam)
+	var layer := CanvasLayer.new()
+	add_child(layer)
+	overlay = load("res://scripts/overlay3d.gd").new()
+	overlay.game = self
+	layer.add_child(overlay)
+	_update_sun()
+	_update_camera(0.0)
+
+func start_game() -> void:
+	started = true
+	_show_toast("Day 1 — eat ferns to grow")
+
+func _show_toast(s: String) -> void:
+	toast = s
+	toast_t = 3.2
+
+# ---------------------------------------------------------------- environment
+func _build_environment() -> void:
+	sun = DirectionalLight3D.new()
+	sun.shadow_enabled = true
+	sun.directional_shadow_max_distance = 260.0
+	sun.light_energy = 1.25
+	add_child(sun)
+	sky_mat = ProceduralSkyMaterial.new()
+	sky_mat.sky_top_color = Color(0.25, 0.48, 0.78)
+	sky_mat.sky_horizon_color = Color(0.75, 0.85, 0.88)
+	sky_mat.ground_bottom_color = Color(0.16, 0.22, 0.14)
+	sky_mat.ground_horizon_color = Color(0.62, 0.72, 0.66)
+	sky_mat.sun_angle_max = 24.0
+	var sky := Sky.new()
+	sky.sky_material = sky_mat
+	var e := Environment.new()
+	e.background_mode = Environment.BG_SKY
+	e.sky = sky
+	e.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
+	e.ambient_light_energy = 0.75
+	e.fog_enabled = true
+	e.fog_light_color = Color(0.72, 0.82, 0.84)
+	e.fog_density = 0.0038
+	e.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+	e.glow_enabled = false
+	env = WorldEnvironment.new()
+	env.environment = e
+	add_child(env)
+
+func _build_terrain() -> void:
+	var size := 560.0
+	var n := 112
+	var verts := PackedVector3Array()
+	var normals := PackedVector3Array()
+	var colors := PackedColorArray()
+	var idx := PackedInt32Array()
+	var grass_a := Color(0.30, 0.48, 0.20)
+	var grass_b := Color(0.45, 0.58, 0.24)
+	var dry := Color(0.62, 0.58, 0.32)
+	var sand := Color(0.76, 0.68, 0.48)
+	var rock := Color(0.42, 0.42, 0.40)
+	var jungle := Color(0.16, 0.36, 0.18)
+	for j in n + 1:
+		for i in n + 1:
+			var x := -size / 2.0 + size * float(i) / float(n)
+			var z := -size / 2.0 + size * float(j) / float(n)
+			var h := height_at(x, z)
+			verts.append(Vector3(x, h, z))
+			var e := 2.5
+			var nx := height_at(x - e, z) - height_at(x + e, z)
+			var nz := height_at(x, z - e) - height_at(x, z + e)
+			normals.append(Vector3(nx, 2.0 * e, nz).normalized())
+			var mixv := 0.5 + 0.5 * sin(x * 0.11 + z * 0.07) * cos(z * 0.09 - x * 0.05)
+			var c := grass_a.lerp(grass_b, mixv)
+			var ld := Vector2(x - LAKE_C.x, z - LAKE_C.z).length()
+			if ld < LAKE_R + 34.0:
+				c = c.lerp(jungle, 0.45) # lush near water
+			if h < 0.55:
+				c = c.lerp(sand, clampf((0.55 - h) / 1.2, 0.0, 1.0))
+			if h > 7.0:
+				c = c.lerp(rock, clampf((h - 7.0) / 16.0, 0.0, 1.0))
+			var dry_mix := clampf(sin(x * 0.03 - 1.2) * cos(z * 0.025), 0.0, 1.0) * 0.35
+			c = c.lerp(dry, dry_mix)
+			colors.append(c)
+	for j in n:
+		for i in n:
+			var a := j * (n + 1) + i
+			var b := a + 1
+			var cc := a + n + 1
+			var d := cc + 1
+			idx.append_array([a, cc, b, b, cc, d])
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = verts
+	arrays[Mesh.ARRAY_NORMAL] = normals
+	arrays[Mesh.ARRAY_COLOR] = colors
+	arrays[Mesh.ARRAY_INDEX] = idx
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	var mi := MeshInstance3D.new()
+	mi.mesh = mesh
+	var m := StandardMaterial3D.new()
+	m.vertex_color_use_as_albedo = true
+	m.roughness = 0.95
+	mi.material_override = m
+	add_child(mi)
+
+func _build_water() -> void:
+	water_mat = StandardMaterial3D.new()
+	water_mat.albedo_color = Color(0.10, 0.38, 0.52, 0.78)
+	water_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	water_mat.roughness = 0.12
+	water_mat.metallic = 0.35
+	var lake := MeshInstance3D.new()
+	var cyl := CylinderMesh.new()
+	cyl.top_radius = LAKE_R + 6.0
+	cyl.bottom_radius = LAKE_R + 6.0
+	cyl.height = 0.25
+	cyl.radial_segments = 48
+	lake.mesh = cyl
+	lake.material_override = water_mat
+	lake.position = Vector3(LAKE_C.x, WATER_Y, LAKE_C.z)
+	add_child(lake)
+	# River strip flowing south-east
+	var river := MeshInstance3D.new()
+	var plane := PlaneMesh.new()
+	plane.size = Vector2(11, 230)
+	river.mesh = plane
+	river.material_override = water_mat
+	river.position = Vector3(38, WATER_Y - 0.35, 45)
+	river.rotation.y = 0.58
+	add_child(river)
+	# Mist sheets over the lake and valley floor
+	var mist_mat := StandardMaterial3D.new()
+	mist_mat.albedo_color = Color(0.92, 0.96, 0.97, 0.10)
+	mist_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mist_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mist_mat.no_depth_test = false
+	for i in 7:
+		var mist := MeshInstance3D.new()
+		var p := PlaneMesh.new()
+		p.size = Vector2(rng.randf_range(60, 120), rng.randf_range(26, 50))
+		mist.mesh = p
+		mist.material_override = mist_mat
+		var a := rng.randf() * TAU
+		var r := rng.randf_range(10, 130)
+		mist.position = Vector3(cos(a) * r, rng.randf_range(1.6, 3.4), sin(a) * r - 30)
+		mist.rotation.y = rng.randf() * TAU
+		mist.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(mist)
+
+func _scatter_pos(min_r: float, max_r: float, avoid_lake: float) -> Vector3:
+	for attempt in 40:
+		var a := rng.randf() * TAU
+		var r := sqrt(rng.randf()) * (max_r - min_r) + min_r
+		var x := cos(a) * r
+		var z := sin(a) * r
+		if Vector2(x - LAKE_C.x, z - LAKE_C.z).length() < LAKE_R + avoid_lake:
+			continue
+		var h := height_at(x, z)
+		if h < 0.35:
+			continue
+		return Vector3(x, h, z)
+	return Vector3(0, height_at(0, 60), 60)
+
+func _multimesh(mesh: Mesh, material: Material, transforms: Array, colors: Array = []) -> MultiMeshInstance3D:
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	if colors.size() == transforms.size():
+		mm.use_colors = true
+	mm.mesh = mesh
+	mm.instance_count = transforms.size()
+	for i in transforms.size():
+		mm.set_instance_transform(i, transforms[i])
+		if colors.size() == transforms.size():
+			mm.set_instance_color(i, colors[i])
+	var mmi := MultiMeshInstance3D.new()
+	mmi.multimesh = mm
+	mmi.material_override = material
+	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	add_child(mmi)
+	return mmi
+
+func _build_vegetation() -> void:
+	# --- Trees: trunk + two canopy layers, instanced ---
+	var tree_pos: Array = []
+	for i in 300:
+		tree_pos.append(_scatter_pos(8, 205, 4))
+	var trunk_mesh := CylinderMesh.new()
+	trunk_mesh.top_radius = 0.22
+	trunk_mesh.bottom_radius = 0.42
+	trunk_mesh.height = 5.2
+	trunk_mesh.radial_segments = 7
+	var canopy_mesh := SphereMesh.new()
+	canopy_mesh.radius = 2.6
+	canopy_mesh.height = 5.2
+	canopy_mesh.radial_segments = 10
+	canopy_mesh.rings = 6
+	var trunk_t: Array = []
+	var canopy_t: Array = []
+	var canopy_c: Array = []
+	var canopy2_t: Array = []
+	for p in tree_pos:
+		var s := rng.randf_range(0.75, 1.65)
+		var yaw := rng.randf() * TAU
+		var tb := Basis(Vector3.UP, yaw).scaled(Vector3(s, s * rng.randf_range(0.9, 1.3), s))
+		trunk_t.append(Transform3D(tb, p + Vector3(0, 2.6 * s, 0)))
+		canopy_t.append(Transform3D(tb.scaled(Vector3(1.15, 0.72, 1.15)), p + Vector3(0, 5.6 * s, 0)))
+		canopy2_t.append(Transform3D(tb.scaled(Vector3(0.72, 0.55, 0.72)),
+			p + Vector3(rng.randf_range(-1.2, 1.2), 7.0 * s, rng.randf_range(-1.2, 1.2))))
+		var g := rng.randf_range(0.0, 1.0)
+		canopy_c.append(Color(0.13 + g * 0.14, 0.34 + g * 0.20, 0.14 + g * 0.08))
+	var trunk_mat := StandardMaterial3D.new()
+	trunk_mat.albedo_color = Color(0.36, 0.27, 0.19)
+	trunk_mat.roughness = 0.95
+	var canopy_mat := StandardMaterial3D.new()
+	canopy_mat.vertex_color_use_as_albedo = false
+	canopy_mat.albedo_color = Color(1, 1, 1)
+	canopy_mat.roughness = 0.92
+	# instance colors need material flag:
+	canopy_mat.vertex_color_use_as_albedo = true
+	_multimesh(trunk_mesh, trunk_mat, trunk_t)
+	_multimesh(canopy_mesh, canopy_mat, canopy_t, canopy_c)
+	_multimesh(canopy_mesh, canopy_mat, canopy2_t, canopy_c)
+	# --- Palms near the lake shore ---
+	var palm_trunk_t: Array = []
+	var palm_top_t: Array = []
+	for i in 46:
+		var a := rng.randf() * TAU
+		var r := LAKE_R + rng.randf_range(3, 16)
+		var x := LAKE_C.x + cos(a) * r
+		var z := LAKE_C.z + sin(a) * r
+		var h := height_at(x, z)
+		if h < 0.2:
+			continue
+		var s := rng.randf_range(0.8, 1.25)
+		var lean := Basis(Vector3(cos(a), 0, sin(a)), rng.randf_range(0.08, 0.22))
+		palm_trunk_t.append(Transform3D(lean.scaled(Vector3(s, s, s)), Vector3(x, h + 2.8 * s, z)))
+		palm_top_t.append(Transform3D(Basis().scaled(Vector3(s * 1.5, s * 0.34, s * 1.5)),
+			Vector3(x + sin(a) * 0.8, h + 5.9 * s, z - cos(a) * 0.8)))
+	_multimesh(trunk_mesh, trunk_mat, palm_trunk_t)
+	_multimesh(canopy_mesh, canopy_mat, palm_top_t)
+	# --- Ferns (food) ---
+	var fern_mesh := SphereMesh.new()
+	fern_mesh.radius = 0.85
+	fern_mesh.height = 1.7
+	fern_mesh.radial_segments = 8
+	fern_mesh.rings = 5
+	var fern_mat := StandardMaterial3D.new()
+	fern_mat.albedo_color = Color(0.20, 0.52, 0.22)
+	fern_mat.roughness = 0.9
+	fern_mm = MultiMesh.new()
+	fern_mm.transform_format = MultiMesh.TRANSFORM_3D
+	fern_mm.use_colors = true
+	fern_mm.mesh = fern_mesh
+	var fern_count := 200
+	fern_mm.instance_count = fern_count
+	for i in fern_count:
+		var p := _scatter_pos(6, 190, 2)
+		ferns.append({"pos": p, "amount": 1.0, "idx": i, "scale": rng.randf_range(0.8, 1.5)})
+		_fern_transform(i)
+		fern_mm.set_instance_color(i, Color(0.16 + rng.randf() * 0.14, 0.46 + rng.randf() * 0.22, 0.18))
+	var fern_mmi := MultiMeshInstance3D.new()
+	fern_mmi.multimesh = fern_mm
+	fern_mmi.material_override = fern_mat
+	fern_mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(fern_mmi)
+	# --- Grass tufts ---
+	var tuft_mesh := CylinderMesh.new()
+	tuft_mesh.top_radius = 0.02
+	tuft_mesh.bottom_radius = 0.34
+	tuft_mesh.height = 0.85
+	tuft_mesh.radial_segments = 5
+	var tuft_mat := StandardMaterial3D.new()
+	tuft_mat.albedo_color = Color(0.34, 0.55, 0.22)
+	tuft_mat.roughness = 0.95
+	var tuft_t: Array = []
+	for i in 1600:
+		var p := _scatter_pos(4, 200, 0)
+		var s := rng.randf_range(0.7, 1.7)
+		tuft_t.append(Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(s, s, s)),
+			p + Vector3(0, 0.4 * s, 0)))
+	var tufts := _multimesh(tuft_mesh, tuft_mat, tuft_t)
+	tufts.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	# --- Rocks ---
+	var rock_mesh := SphereMesh.new()
+	rock_mesh.radius = 1.0
+	rock_mesh.height = 2.0
+	rock_mesh.radial_segments = 8
+	rock_mesh.rings = 5
+	var rock_mat := StandardMaterial3D.new()
+	rock_mat.albedo_color = Color(0.46, 0.45, 0.42)
+	rock_mat.roughness = 0.98
+	var rock_t: Array = []
+	for i in 90:
+		var p := _scatter_pos(10, 205, -6)
+		var s := rng.randf_range(0.5, 2.6)
+		rock_t.append(Transform3D(
+			Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(s, s * rng.randf_range(0.45, 0.8), s)),
+			p + Vector3(0, 0.15 * s, 0)))
+	_multimesh(rock_mesh, rock_mat, rock_t)
+
+func _fern_transform(i: int) -> void:
+	var f: Dictionary = ferns[i]
+	var s: float = f["scale"] * (0.25 + 0.75 * float(f["amount"]))
+	fern_mm.set_instance_transform(i, Transform3D(
+		Basis().scaled(Vector3(s, s * 0.62, s)), f["pos"] + Vector3(0, 0.42 * s, 0)))
+
+func _build_mountains() -> void:
+	var mtn_mat := StandardMaterial3D.new()
+	mtn_mat.albedo_color = Color(0.30, 0.40, 0.34)
+	mtn_mat.roughness = 1.0
+	var snow_mat := StandardMaterial3D.new()
+	snow_mat.albedo_color = Color(0.88, 0.92, 0.95)
+	snow_mat.roughness = 0.7
+	for i in 30:
+		var a := TAU * float(i) / 30.0 + rng.randf_range(-0.06, 0.06)
+		var r := rng.randf_range(300, 400)
+		var h := rng.randf_range(70, 150)
+		var cone := MeshInstance3D.new()
+		var cm := CylinderMesh.new()
+		cm.top_radius = 2.0
+		cm.bottom_radius = rng.randf_range(70, 115)
+		cm.height = h
+		cm.radial_segments = 9
+		cone.mesh = cm
+		cone.material_override = mtn_mat
+		cone.position = Vector3(cos(a) * r, h * 0.32, sin(a) * r)
+		cone.rotation.y = rng.randf() * TAU
+		cone.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(cone)
+		if h > 112.0:
+			var cap := MeshInstance3D.new()
+			var capm := CylinderMesh.new()
+			capm.top_radius = 1.5
+			capm.bottom_radius = cm.bottom_radius * 0.24
+			capm.height = h * 0.24
+			capm.radial_segments = 9
+			cap.mesh = capm
+			cap.material_override = snow_mat
+			cap.position = cone.position + Vector3(0, h * 0.5 - h * 0.12 + h * 0.18, 0)
+			cap.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			add_child(cap)
+
+# ---------------------------------------------------------------- creatures
+func _spawn_player() -> void:
+	player_parts = DinoFactory.build("para")
+	add_child(player_parts["root"])
+	player_pos.y = height_at(player_pos.x, player_pos.z)
+	_place(player_parts, player_pos, player_yaw, STAGE_SCALE[0])
+
+func _place(parts: Dictionary, pos: Vector3, yaw: float, scl: float) -> void:
+	var root: Node3D = parts["root"]
+	root.position = pos
+	root.rotation.y = yaw
+	root.scale = Vector3.ONE * scl
+
+func _spawn_wild() -> void:
+	# Triceratops: two herds
+	for herd in 2:
+		var centre := _scatter_pos(50, 130, 18)
+		for i in 6:
+			_add_wild("trike", centre + Vector3(rng.randf_range(-16, 16), 0, rng.randf_range(-16, 16)), rng.randf_range(0.75, 1.12))
+	for i in 15:
+		_add_wild("compy", _scatter_pos(25, 170, 8), rng.randf_range(0.8, 1.15))
+	for i in 5:
+		_add_wild("raptor", _scatter_pos(90, 180, 20), rng.randf_range(0.9, 1.08))
+
+func _add_wild(species: String, pos: Vector3, scl: float) -> void:
+	pos.y = height_at(pos.x, pos.z)
+	var parts := DinoFactory.build(species)
+	add_child(parts["root"])
+	var d := {
+		"species": species, "parts": parts, "pos": pos, "yaw": rng.randf() * TAU,
+		"scale": scl, "state": "graze", "state_t": rng.randf_range(1, 4),
+		"target": pos, "phase": rng.randf() * TAU, "speed_now": 0.0,
+		"hp": 60.0, "hunt_t": 0.0, "bite_cd": 0.0, "graze": 0.0, "prey": null,
+	}
+	wild.append(d)
+	_place(parts, pos, d["yaw"], scl)
+
+func orbit_camera(delta_px: Vector2) -> void:
+	cam_yaw -= delta_px.x * 0.0052
+	cam_pitch = clampf(cam_pitch + delta_px.y * 0.004, 0.10, 1.15)
+
+func eat_label() -> String:
+	return "DRINK" if _near_water(player_pos) else "EAT"
+
+func _near_water(pos: Vector3) -> bool:
+	var ld := Vector2(pos.x - LAKE_C.x, pos.z - LAKE_C.z).length()
+	return ld < LAKE_R + 9.0 and height_at(pos.x, pos.z) < 1.1
+
+func _in_deep_water(pos: Vector3) -> bool:
+	return height_at(pos.x, pos.z) < -0.7
+
+func try_eat_drink() -> void:
+	if not started or dead_t > 0.0:
+		return
+	if _near_water(player_pos):
+		thirst = 100.0
+		graze_amt = 1.0
+		_show_toast("Drinking…")
+		return
+	var best: Dictionary = {}
+	var best_d := 4.6
+	for f in ferns:
+		if float(f["amount"]) < 0.35:
+			continue
+		var d := Vector2(f["pos"].x - player_pos.x, f["pos"].z - player_pos.z).length()
+		if d < best_d:
+			best_d = d
+			best = f
+	if best.is_empty():
+		_show_toast("No ferns in reach")
+		return
+	_eat_fern(best)
+
+func _eat_fern(f: Dictionary) -> void:
+	f["amount"] = maxf(0.0, float(f["amount"]) - 0.55)
+	_fern_transform(int(f["idx"]))
+	hunger = minf(100.0, hunger + 26.0)
+	graze_amt = 1.0
+	var before := stage_idx()
+	growth = minf(300.0, growth + 22.0)
+	if stage_idx() > before:
+		_show_toast("You grew into a %s!" % stage_name())
+		hp = minf(100.0, hp + 25.0)
+
+func debug_force_eat() -> void:
+	# Verification helper: eat the nearest fern through the real eat path.
+	var best: Dictionary = {}
+	var best_d := 1e9
+	for f in ferns:
+		var d := Vector2(f["pos"].x - player_pos.x, f["pos"].z - player_pos.z).length()
+		if d < best_d:
+			best_d = d
+			best = f
+	if not best.is_empty():
+		best["amount"] = 1.0
+		_eat_fern(best)
+
+func debug_state() -> Dictionary:
+	var counts := {}
+	for d in wild:
+		counts[d["species"]] = int(counts.get(d["species"], 0)) + 1
+	return {
+		"started": started, "player_pos": player_pos, "hp": hp, "hunger": hunger,
+		"thirst": thirst, "growth": growth, "stage": stage_name(),
+		"wild_total": wild.size(), "counts": counts, "ferns": ferns.size(),
+		"day": day, "day_t": day_t, "version": "0.2.0",
+	}
+
+# ---------------------------------------------------------------- main loop
+func _process(delta: float) -> void:
+	time_alive += delta
+	if toast_t > 0.0:
+		toast_t -= delta
+		if toast_t <= 0.0:
+			toast = ""
+	# Day cycle runs even on title screen so the valley feels alive
+	day_t += delta / 240.0
+	if day_t >= 1.0:
+		day_t -= 1.0
+		day += 1
+		if started:
+			_show_toast("Day %d" % day)
+	_update_sun()
+	if started:
+		_update_player(delta)
+		_update_stats(delta)
+	_update_wild(delta)
+	_update_camera(delta)
+	# Fern regrowth
+	for f in ferns:
+		if float(f["amount"]) < 1.0:
+			f["amount"] = minf(1.0, float(f["amount"]) + delta * 0.008)
+			_fern_transform(int(f["idx"]))
+
+func _update_player(delta: float) -> void:
+	if dead_t > 0.0:
+		dead_t -= delta
+		if dead_t <= 0.0:
+			_respawn()
+		return
+	var input := Vector2.ZERO
+	if overlay != null:
+		input = overlay.joy_vec
+	if Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT):
+		input.x -= 1.0
+	if Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT):
+		input.x += 1.0
+	if Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP):
+		input.y -= 1.0
+	if Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN):
+		input.y += 1.0
+	if Input.is_key_pressed(KEY_E) or Input.is_key_pressed(KEY_SPACE):
+		try_eat_drink()
+	var sprint: bool = (overlay != null and bool(overlay.sprint_held)) or Input.is_key_pressed(KEY_SHIFT)
+	var stage_s: float = STAGE_SCALE[stage_idx()]
+	var base_speed := lerpf(5.2, 8.6, float(stage_idx()) / 3.0)
+	var speed := 0.0
+	if input.length() > 0.12:
+		var want := clampf(input.length(), 0.0, 1.0)
+		var move_yaw := cam_yaw + atan2(input.x, -input.y) + PI
+		# Face movement direction smoothly (model faces -Z at yaw 0)
+		var target_yaw := move_yaw
+		player_yaw = lerp_angle(player_yaw, target_yaw, clampf(delta * 7.0, 0.0, 1.0))
+		speed = base_speed * want
+		if sprint and stamina > 1.0:
+			speed *= 1.55
+			stamina = maxf(0.0, stamina - delta * 16.0)
+		if _in_deep_water(player_pos):
+			speed *= 0.45
+		var dir := Vector3(-sin(player_yaw), 0, -cos(player_yaw))
+		player_pos += dir * speed * delta
+		var d := Vector2(player_pos.x, player_pos.z).length()
+		if d > WORLD_R:
+			var k := WORLD_R / d
+			player_pos.x *= k
+			player_pos.z *= k
+	player_speed_now = lerpf(player_speed_now, speed, clampf(delta * 8.0, 0.0, 1.0))
+	player_phase += player_speed_now * delta * 1.9
+	player_pos.y = maxf(height_at(player_pos.x, player_pos.z), WATER_Y - 0.55)
+	graze_amt = maxf(0.0, graze_amt - delta * 0.8)
+	_place(player_parts, player_pos, player_yaw, stage_s)
+	DinoFactory.animate(player_parts, player_phase, clampf(player_speed_now / 9.0, 0.0, 1.0), graze_amt, time_alive)
+	# Prompt
+	if _near_water(player_pos):
+		prompt = "Tap DRINK"
+	elif _nearest_fern_dist() < 4.6:
+		prompt = "Tap EAT"
+	else:
+		prompt = ""
+
+func _nearest_fern_dist() -> float:
+	var best := 1e9
+	for f in ferns:
+		if float(f["amount"]) < 0.35:
+			continue
+		var d := Vector2(f["pos"].x - player_pos.x, f["pos"].z - player_pos.z).length()
+		if d < best:
+			best = d
+	return best
+
+func _update_stats(delta: float) -> void:
+	if dead_t > 0.0:
+		return
+	hunger = maxf(0.0, hunger - delta * 0.55)
+	thirst = maxf(0.0, thirst - delta * 0.75)
+	if player_speed_now < 1.0:
+		stamina = minf(100.0, stamina + delta * 11.0)
+	if hunger <= 0.0 or thirst <= 0.0:
+		hp -= delta * 2.2
+	elif hunger > 45.0 and thirst > 45.0:
+		hp = minf(100.0, hp + delta * 1.1)
+	if hp <= 0.0:
+		dead_t = 2.4
+		_show_toast("You didn't make it… a new hatchling stirs")
+
+func _respawn() -> void:
+	growth = maxf(0.0, growth * 0.5)
+	hp = 100.0
+	hunger = 80.0
+	thirst = 80.0
+	player_pos = Vector3(24, 0, 30)
+	player_pos.y = height_at(player_pos.x, player_pos.z)
+	_show_toast("Day %d — a new %s" % [day, stage_name()])
+
+func _is_night() -> bool:
+	return day_t < 0.24 or day_t > 0.78
+
+func _update_wild(delta: float) -> void:
+	var night := _is_night()
+	for d in wild:
+		d["state_t"] = float(d["state_t"]) - delta
+		d["bite_cd"] = maxf(0.0, float(d["bite_cd"]) - delta)
+		var pos: Vector3 = d["pos"]
+		var species: String = d["species"]
+		var to_player := Vector2(player_pos.x - pos.x, player_pos.z - pos.z)
+		var dist_player := to_player.length()
+		var desired := Vector3.ZERO
+		var speed := 0.0
+		var graze_target := 0.0
+
+		if species == "raptor":
+			_update_raptor(d, delta, night, dist_player)
+			continue
+		# Herbivores / prey
+		var threat: Vector3 = Vector3.INF
+		var threat_d := 1e9
+		for o in wild:
+			if o["species"] == "raptor":
+				var dd := Vector2(o["pos"].x - pos.x, o["pos"].z - pos.z).length()
+				if dd < threat_d:
+					threat_d = dd
+					threat = o["pos"]
+		var flee_r := 26.0 if species == "trike" else 17.0
+		if started and stage_idx() >= 2 and species == "compy" and dist_player < 12.0:
+			threat = player_pos
+			threat_d = dist_player
+		if threat_d < flee_r:
+			d["state"] = "flee"
+			var away := Vector2(pos.x - threat.x, pos.z - threat.z).normalized()
+			if species == "compy":
+				away = away.rotated(sin(time_alive * 3.1 + float(d["phase"])) * 0.7)
+			desired = Vector3(away.x, 0, away.y)
+			speed = 7.6 if species == "trike" else 8.8
+		elif night and species == "trike":
+			d["state"] = "rest"
+			speed = 0.0
+			graze_target = 0.35
+		else:
+			if float(d["state_t"]) <= 0.0:
+				d["state"] = "wander" if rng.randf() < 0.55 else "graze"
+				d["state_t"] = rng.randf_range(2.5, 6.0)
+				if d["state"] == "wander":
+					var a := rng.randf() * TAU
+					var t := pos + Vector3(cos(a) * rng.randf_range(8, 30), 0, sin(a) * rng.randf_range(8, 30))
+					if Vector2(t.x, t.z).length() < WORLD_R - 12 and height_at(t.x, t.z) > 0.3:
+						d["target"] = t
+			if d["state"] == "wander":
+				var to_t := Vector2(d["target"].x - pos.x, d["target"].z - pos.z)
+				if to_t.length() > 2.0:
+					desired = Vector3(to_t.normalized().x, 0, to_t.normalized().y)
+					speed = 2.6 if species == "trike" else 3.6
+				else:
+					d["state"] = "graze"
+			else:
+				graze_target = 1.0 if species == "trike" else 0.6
+		_move_dino(d, desired, speed, graze_target, delta)
+
+func _update_raptor(d: Dictionary, delta: float, night: bool, dist_player: float) -> void:
+	var pos: Vector3 = d["pos"]
+	var desired := Vector3.ZERO
+	var speed := 0.0
+	var aggro_r := 62.0 if night else 44.0
+	# Choose prey: player if close/small, else nearest compy
+	var prey_pos := Vector3.INF
+	var prey_d := 1e9
+	var prey_is_player := false
+	if started and dead_t <= 0.0 and dist_player < aggro_r and stage_idx() <= 2:
+		prey_pos = player_pos
+		prey_d = dist_player
+		prey_is_player = true
+	else:
+		for o in wild:
+			if o["species"] == "compy":
+				var dd := Vector2(o["pos"].x - pos.x, o["pos"].z - pos.z).length()
+				if dd < prey_d:
+					prey_d = dd
+					prey_pos = o["pos"]
+	if prey_d < aggro_r and not _in_deep_water(prey_pos):
+		d["state"] = "hunt"
+		d["hunt_t"] = float(d["hunt_t"]) + delta
+		if float(d["hunt_t"]) > 13.0:
+			d["state"] = "prowl"
+			d["hunt_t"] = -6.0 # cooldown before hunting again
+		else:
+			# Lead the target slightly
+			var lead := prey_pos
+			if prey_is_player:
+				lead += Vector3(-sin(player_yaw), 0, -cos(player_yaw)) * player_speed_now * 0.35
+			var to_p := Vector2(lead.x - pos.x, lead.z - pos.z)
+			desired = Vector3(to_p.normalized().x, 0, to_p.normalized().y)
+			speed = 9.6 if night else 8.9
+			if prey_d < 2.6 and float(d["bite_cd"]) <= 0.0:
+				d["bite_cd"] = 1.1
+				if prey_is_player:
+					hp -= 9.0
+					_show_toast("A raptor bit you! Run!")
+				else:
+					_kill_prey(prey_pos)
+					d["hunt_t"] = -8.0
+	else:
+		d["hunt_t"] = minf(0.0, float(d["hunt_t"]) + delta)
+		if float(d["state_t"]) <= 0.0:
+			d["state"] = "prowl"
+			d["state_t"] = rng.randf_range(3, 7)
+			var a := rng.randf() * TAU
+			var t := pos + Vector3(cos(a) * rng.randf_range(15, 45), 0, sin(a) * rng.randf_range(15, 45))
+			if Vector2(t.x, t.z).length() < WORLD_R - 10 and height_at(t.x, t.z) > 0.3:
+				d["target"] = t
+		var to_t := Vector2(d["target"].x - pos.x, d["target"].z - pos.z)
+		if to_t.length() > 2.5:
+			desired = Vector3(to_t.normalized().x, 0, to_t.normalized().y)
+			speed = 3.4
+	_move_dino(d, desired, speed, 0.0, delta)
+
+func _kill_prey(at: Vector3) -> void:
+	for o in wild:
+		if o["species"] == "compy" and Vector2(o["pos"].x - at.x, o["pos"].z - at.z).length() < 3.0:
+			var p := _scatter_pos(120, 185, 10)
+			o["pos"] = p
+			o["target"] = p
+			return
+
+func _move_dino(d: Dictionary, desired: Vector3, speed: float, graze_target: float, delta: float) -> void:
+	var pos: Vector3 = d["pos"]
+	# Separation from neighbours
+	var sep := Vector3.ZERO
+	for o in wild:
+		if o == d:
+			continue
+		var diff := Vector2(pos.x - o["pos"].x, pos.z - o["pos"].z)
+		var dd := diff.length()
+		if dd > 0.01 and dd < 3.4:
+			sep += Vector3(diff.normalized().x, 0, diff.normalized().y) * (3.4 - dd) * 0.55
+	if started:
+		var diffp := Vector2(pos.x - player_pos.x, pos.z - player_pos.z)
+		if diffp.length() > 0.01 and diffp.length() < 2.6 and d["species"] != "raptor":
+			sep += Vector3(diffp.normalized().x, 0, diffp.normalized().y) * 0.8
+	var vel := desired * speed + sep * 2.2
+	if _in_deep_water(pos):
+		vel *= 0.5
+	pos += vel * delta
+	var dist_c := Vector2(pos.x, pos.z).length()
+	if dist_c > WORLD_R:
+		pos.x *= WORLD_R / dist_c
+		pos.z *= WORLD_R / dist_c
+	pos.y = maxf(height_at(pos.x, pos.z), WATER_Y - 0.5)
+	d["pos"] = pos
+	var spd := Vector2(vel.x, vel.z).length()
+	d["speed_now"] = lerpf(float(d["speed_now"]), spd, clampf(delta * 6.0, 0.0, 1.0))
+	if spd > 0.4:
+		var target_yaw := atan2(-vel.x, -vel.z)
+		d["yaw"] = lerp_angle(float(d["yaw"]), target_yaw, clampf(delta * 5.0, 0.0, 1.0))
+	d["phase"] = float(d["phase"]) + float(d["speed_now"]) * delta * 1.9
+	d["graze"] = lerpf(float(d["graze"]), graze_target, clampf(delta * 3.0, 0.0, 1.0))
+	_place(d["parts"], pos, float(d["yaw"]), float(d["scale"]))
+	DinoFactory.animate(d["parts"], float(d["phase"]), clampf(float(d["speed_now"]) / 9.0, 0.0, 1.0),
+		float(d["graze"]), time_alive + float(d["phase"]))
+
+# ---------------------------------------------------------------- sky/camera
+func _update_sun() -> void:
+	# day_t 0.25 sunrise, 0.5 noon, 0.75 sunset
+	var sun_ang := (day_t - 0.25) / 0.5 * PI # 0 at sunrise, PI at sunset
+	var elev := sin(sun_ang)
+	var azim := lerpf(-1.25, 1.25, clampf((day_t - 0.25) / 0.5, 0.0, 1.0))
+	sun.rotation = Vector3(-maxf(elev, -0.25) * 1.15 - 0.12, azim, 0.35)
+	var day_amt := clampf(elev * 1.6, 0.0, 1.0)
+	var dusk_amt := clampf(1.0 - absf(elev) * 2.6, 0.0, 1.0) * (1.0 if elev > -0.12 else 0.25)
+	sun.light_energy = lerpf(0.22, 1.3, day_amt)
+	sun.light_color = Color(0.55, 0.65, 0.95).lerp(Color(1.0, 0.97, 0.90), day_amt).lerp(Color(1.0, 0.55, 0.28), dusk_amt * 0.75)
+	sky_mat.sky_top_color = Color(0.03, 0.06, 0.16).lerp(Color(0.25, 0.48, 0.78), day_amt).lerp(Color(0.45, 0.30, 0.45), dusk_amt * 0.5)
+	sky_mat.sky_horizon_color = Color(0.10, 0.14, 0.26).lerp(Color(0.75, 0.85, 0.88), day_amt).lerp(Color(0.98, 0.55, 0.30), dusk_amt * 0.8)
+	sky_mat.ground_horizon_color = sky_mat.sky_horizon_color.darkened(0.25)
+	var e := env.environment
+	e.fog_light_color = sky_mat.sky_horizon_color.lerp(Color(0.85, 0.90, 0.88), 0.35)
+	e.fog_density = lerpf(0.0062, 0.0034, day_amt) + dusk_amt * 0.0016
+	e.ambient_light_energy = lerpf(0.34, 0.78, day_amt)
+	if water_mat != null:
+		water_mat.albedo_color = Color(0.04, 0.12, 0.24, 0.82).lerp(Color(0.10, 0.40, 0.54, 0.78), day_amt)
+
+func _update_camera(delta: float) -> void:
+	var stage_s: float = STAGE_SCALE[stage_idx()]
+	cam_dist = lerpf(cam_dist, 9.0 + stage_s * 6.5, clampf(delta * 2.0, 0.0, 1.0)) if delta > 0.0 else 9.0 + stage_s * 6.5
+	var focus := player_pos + Vector3(0, 1.6 * stage_s + 0.6, 0)
+	if not started:
+		# Slow cinematic orbit on title screen
+		cam_yaw += delta * 0.05
+		focus = Vector3(0, 3.0, -30)
+		cam_pitch = 0.34
+	var back := Vector3(sin(cam_yaw) * cos(cam_pitch), sin(cam_pitch), cos(cam_yaw) * cos(cam_pitch))
+	var want := focus + back * (cam_dist if started else 46.0)
+	want.y = maxf(want.y, height_at(want.x, want.z) + 1.4)
+	if delta > 0.0 and cam.position.length() > 0.1:
+		cam.position = cam.position.lerp(want, clampf(delta * 5.0, 0.0, 1.0))
+	else:
+		cam.position = want
+	cam.look_at(focus, Vector3.UP)

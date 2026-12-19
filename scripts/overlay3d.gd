@@ -1,0 +1,194 @@
+extends Control
+## HUD + touch controls for Hatchling 3D. Drawn in code; talks to main via `game`.
+
+var game: Node = null
+var joy_active := false
+var joy_id := -1
+var joy_origin := Vector2.ZERO
+var joy_vec := Vector2.ZERO
+var orbit_id := -1
+var orbit_last := Vector2.ZERO
+var sprint_held := false
+var btn_eat := Rect2()
+var btn_sprint := Rect2()
+var btn_play := Rect2()
+
+func _ready() -> void:
+	set_anchors_preset(Control.PRESET_FULL_RECT)
+	mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+func _process(_delta: float) -> void:
+	queue_redraw()
+
+func _input(event: InputEvent) -> void:
+	if game == null:
+		return
+	var vp := get_viewport_rect().size
+	if event is InputEventScreenTouch:
+		var e := event as InputEventScreenTouch
+		if not game.started:
+			if e.pressed and btn_play.has_point(e.position):
+				game.start_game()
+			return
+		if e.pressed:
+			if btn_eat.has_point(e.position):
+				game.try_eat_drink()
+			elif btn_sprint.has_point(e.position):
+				sprint_held = true
+			elif e.position.x < vp.x * 0.48 and e.position.y > vp.y * 0.35 and joy_id == -1:
+				joy_id = e.index
+				joy_active = true
+				joy_origin = e.position
+				joy_vec = Vector2.ZERO
+			elif orbit_id == -1:
+				orbit_id = e.index
+				orbit_last = e.position
+		else:
+			if e.index == joy_id:
+				joy_id = -1
+				joy_active = false
+				joy_vec = Vector2.ZERO
+			if e.index == orbit_id:
+				orbit_id = -1
+			sprint_held = false
+	elif event is InputEventScreenDrag:
+		var d := event as InputEventScreenDrag
+		if d.index == joy_id:
+			var off := d.position - joy_origin
+			if off.length() > 70.0:
+				off = off.normalized() * 70.0
+			joy_vec = off / 70.0
+		elif d.index == orbit_id:
+			game.orbit_camera(d.position - orbit_last)
+			orbit_last = d.position
+	elif event is InputEventMouseButton:
+		var mb := event as InputEventMouseButton
+		if not game.started:
+			if mb.pressed and mb.button_index == MOUSE_BUTTON_LEFT and btn_play.has_point(mb.position):
+				game.start_game()
+			return
+		if mb.button_index == MOUSE_BUTTON_LEFT:
+			if mb.pressed and btn_eat.has_point(mb.position):
+				game.try_eat_drink()
+			elif mb.pressed and btn_sprint.has_point(mb.position):
+				sprint_held = true
+			elif mb.pressed and mb.position.x < vp.x * 0.48 and mb.position.y > vp.y * 0.35:
+				joy_id = 99
+				joy_active = true
+				joy_origin = mb.position
+				joy_vec = Vector2.ZERO
+			elif mb.pressed:
+				orbit_id = 98
+				orbit_last = mb.position
+			else:
+				joy_id = -1
+				orbit_id = -1
+				joy_active = false
+				joy_vec = Vector2.ZERO
+				sprint_held = false
+	elif event is InputEventMouseMotion:
+		var mm := event as InputEventMouseMotion
+		if joy_id == 99:
+			var off := mm.position - joy_origin
+			if off.length() > 70.0:
+				off = off.normalized() * 70.0
+			joy_vec = off / 70.0
+		elif orbit_id == 98:
+			game.orbit_camera(mm.position - orbit_last)
+			orbit_last = mm.position
+
+func _bar(rect: Rect2, frac: float, color: Color, label: String) -> void:
+	draw_rect(rect, Color(0, 0, 0, 0.45))
+	var f := clampf(frac, 0.0, 1.0)
+	draw_rect(Rect2(rect.position + Vector2(2, 2), Vector2((rect.size.x - 4) * f, rect.size.y - 4)), color)
+	draw_string(ThemeDB.fallback_font, rect.position + Vector2(8, rect.size.y - 5), label,
+		HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color(1, 1, 1, 0.95))
+
+func _draw() -> void:
+	if game == null:
+		return
+	var vp := get_viewport_rect().size
+	var font := ThemeDB.fallback_font
+	if not game.started:
+		draw_rect(Rect2(Vector2.ZERO, vp), Color(0.04, 0.10, 0.07, 0.55))
+		draw_string(font, Vector2(vp.x * 0.5, vp.y * 0.30), "HATCHLING",
+			HORIZONTAL_ALIGNMENT_CENTER, vp.x, 64, Color(0.95, 0.85, 0.55))
+		draw_string(font, Vector2(vp.x * 0.5, vp.y * 0.30 + 44), "Godot 3D  ·  Jurassic Valley",
+			HORIZONTAL_ALIGNMENT_CENTER, vp.x, 24, Color(0.85, 0.92, 0.80))
+		var lines := [
+			"Hatch. Grow. Survive.",
+			"",
+			"You are a young Parasaurolophus.",
+			"Eat ferns to grow through 4 stages.",
+			"Drink at the lake shore.",
+			"Watch the tree line — raptors hunt at dusk.",
+			"",
+			"Left thumb: move   Right thumb: camera",
+		]
+		var y := vp.y * 0.42
+		for line in lines:
+			draw_string(font, Vector2(vp.x * 0.5, y), line,
+				HORIZONTAL_ALIGNMENT_CENTER, vp.x, 19, Color(0.92, 0.95, 0.88))
+			y += 27
+		btn_play = Rect2(vp.x * 0.5 - 110, vp.y * 0.72, 220, 62)
+		draw_rect(btn_play, Color(0.16, 0.42, 0.20, 0.95))
+		draw_rect(btn_play, Color(0.95, 0.85, 0.55), false, 3.0)
+		draw_string(font, btn_play.position + Vector2(110, 41), "PLAY",
+			HORIZONTAL_ALIGNMENT_CENTER, 220, 30, Color.WHITE)
+		draw_string(font, Vector2(vp.x * 0.5, vp.y - 26), "HATCHLING Godot 3D v0.2.0",
+			HORIZONTAL_ALIGNMENT_CENTER, vp.x, 15, Color(1, 1, 1, 0.6))
+		return
+
+	# Stat bars top-left
+	var bw := minf(vp.x * 0.52, 230.0)
+	_bar(Rect2(14, 16, bw, 22), game.hp / 100.0, Color(0.75, 0.25, 0.22), "HP %d" % int(game.hp))
+	_bar(Rect2(14, 42, bw, 22), game.hunger / 100.0, Color(0.35, 0.72, 0.30), "Food %d" % int(game.hunger))
+	_bar(Rect2(14, 68, bw, 22), game.thirst / 100.0, Color(0.25, 0.55, 0.90), "Water %d" % int(game.thirst))
+	_bar(Rect2(14, 94, bw, 22), game.stamina / 100.0, Color(0.92, 0.75, 0.25), "Stamina")
+	_bar(Rect2(14, 120, bw, 22), game.growth_frac(), Color(0.75, 0.55, 0.95),
+		"%s  ·  growth %d%%" % [game.stage_name(), int(game.growth_frac() * 100.0)])
+	draw_string(font, Vector2(14, 166), "Day %d   %s" % [game.day, game.clock_text()],
+		HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Color(1, 1, 1, 0.92))
+	if game.toast != "":
+		draw_string(font, Vector2(vp.x * 0.5, vp.y * 0.20), game.toast,
+			HORIZONTAL_ALIGNMENT_CENTER, vp.x, 22, Color(1, 0.95, 0.75, 0.95))
+	if game.prompt != "":
+		draw_string(font, Vector2(vp.x * 0.5, vp.y * 0.80), game.prompt,
+			HORIZONTAL_ALIGNMENT_CENTER, vp.x, 20, Color(1, 1, 1, 0.95))
+
+	# Minimap top-right
+	var mm_r := 52.0
+	var mm_c := Vector2(vp.x - mm_r - 14, mm_r + 14)
+	draw_circle(mm_c, mm_r, Color(0.05, 0.12, 0.08, 0.55))
+	draw_arc(mm_c, mm_r, 0, TAU, 48, Color(1, 1, 1, 0.5), 2.0)
+	var mm_scale := mm_r / 210.0
+	# lake
+	draw_circle(mm_c + Vector2(game.LAKE_C.x, game.LAKE_C.z) * mm_scale, game.LAKE_R * mm_scale, Color(0.25, 0.55, 0.90, 0.8))
+	for d in game.wild:
+		if d["species"] == "raptor":
+			draw_circle(mm_c + Vector2(d["pos"].x, d["pos"].z) * mm_scale, 3.5, Color(0.95, 0.25, 0.2))
+	draw_circle(mm_c + Vector2(game.player_pos.x, game.player_pos.z) * mm_scale, 4.5, Color(1, 0.95, 0.6))
+
+	# Buttons bottom-right
+	btn_eat = Rect2(vp.x - 118, vp.y - 150, 100, 56)
+	btn_sprint = Rect2(vp.x - 118, vp.y - 228, 100, 56)
+	draw_rect(btn_eat, Color(0.16, 0.42, 0.20, 0.80))
+	draw_rect(btn_eat, Color(1, 1, 1, 0.6), false, 2.0)
+	draw_string(font, btn_eat.position + Vector2(50, 36), game.eat_label(),
+		HORIZONTAL_ALIGNMENT_CENTER, 100, 19, Color.WHITE)
+	draw_rect(btn_sprint, Color(0.55, 0.38, 0.12, 0.80) if not sprint_held else Color(0.85, 0.60, 0.15, 0.95))
+	draw_rect(btn_sprint, Color(1, 1, 1, 0.6), false, 2.0)
+	draw_string(font, btn_sprint.position + Vector2(50, 36), "SPRINT",
+		HORIZONTAL_ALIGNMENT_CENTER, 100, 19, Color.WHITE)
+
+	# Joystick
+	if joy_active:
+		draw_circle(joy_origin, 62, Color(1, 1, 1, 0.14))
+		draw_arc(joy_origin, 62, 0, TAU, 40, Color(1, 1, 1, 0.45), 2.0)
+		draw_circle(joy_origin + joy_vec * 62.0, 26, Color(1, 1, 1, 0.35))
+	else:
+		var hint := Vector2(86, vp.y - 110)
+		draw_circle(hint, 52, Color(1, 1, 1, 0.08))
+		draw_arc(hint, 52, 0, TAU, 40, Color(1, 1, 1, 0.25), 2.0)
+	draw_string(font, Vector2(vp.x - 14, vp.y - 14), "v0.2.0",
+		HORIZONTAL_ALIGNMENT_RIGHT, 80, 14, Color(1, 1, 1, 0.55))
