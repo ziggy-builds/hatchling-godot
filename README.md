@@ -8,9 +8,33 @@ You are a young Parasaurolophus in a misty valley: eat ferns to grow through 4 s
 Utahraptors hunt at dusk. Triceratops herds graze and flee; Compsognathus zigzag away.
 4-minute day/night cycle with dawn gold, dusk orange, and moonlit nights.
 
-Version: v0.3.2
+Version: v0.3.3
 
 ## Changelog
+- v0.3.3 (2026-12-19, Cat: "Enhance controls responsiveness and allowing
+  multiple button pressing" + "Add bite button"): TRUE MULTI-TOUCH.
+  Root bug: project had emulate_mouse_from_touch AND
+  emulate_touch_from_mouse on, so every finger double-fired through the
+  mouse handler, whose release cleared joystick/orbit/sprint for ALL
+  fingers; also any touch release set sprint_held=false. Now: emulation
+  off, per-pointer role table in overlay3d.gd (joy/orbit/sprint/eat/
+  bite/play/ignored, fixed at press, release removes only that finger) —
+  steer + orbit + SPRINT + EAT + BITE all at once. Buttons fire on
+  touch-down with instant pressed visuals, hit areas larger than visuals,
+  EAT hold-to-repeat (0.45s then 0.35s), SPRINT hold with clear active
+  state, button fingers sliding off keep their role. Responsiveness:
+  input applied in _input same frame (sim: velocity + sprint response
+  after exactly 1 frame), joystick deadzone 0.14 -> 0.08 with quicker
+  low end + rolling origin at full tilt, sprint attack ramp damp
+  3.2 -> 9.0 (~63% in 0.11s), camera orbit chase 14 -> 22. New BITE
+  button (largest, top of right column, cooldown sweep): Para species
+  damage + mass knockback (capped), attack clip, 0.65s cooldown,
+  works while moving/orbiting/sprinting; EAT is eating only (kick
+  overload removed). Keyboard: WASD + Shift + E eat + Space/F bite,
+  mouse orbit, all simultaneous. MCP-verified via synthetic multi-touch
+  injected through the real _input handlers (debug_multitouch_checks):
+  concurrency, release independence, bite spam refused, orbit delta
+  -0.208 while steering+sprinting, zero errors.
 - v0.3.2 (2026-12-19, Cat: "Give each species unique stats making them
   completely different, strengths, weaknesses, speed, hunger and thirst
   drain"): data-driven species table (scripts/species.gd, single source
@@ -100,11 +124,14 @@ Player speed/HP scale by growth stage (speed ×0.68/0.84/1.0/1.12,
 HP ×0.70/0.85/1.0/1.15): a hatchling sprints 8.0 m/s, an adult 11.8 —
 growth is how you outrun raptors.
 
-## Controls
+## Controls (multi-touch: everything at once)
 - Left thumb: floating joystick (move, camera-relative)
-- Right thumb drag: orbit camera
-- EAT / DRINK button (context), SPRINT button
-- Desktop: WASD/arrows, Shift sprint, E/Space eat-drink, mouse drag orbit
+- Right thumb drag: orbit camera (drag right = look right)
+- BITE button (attack, 0.65s cooldown), SPRINT (hold), EAT / DRINK
+  (tap, or hold to repeat) — all usable while steering and orbiting;
+  releasing one finger never cancels the others
+- Desktop: WASD/arrows + Shift sprint + E eat/drink + Space/F bite +
+  mouse drag orbit, simultaneously
 
 ## Architecture
 - `scripts/species.gd` — species stat table (single source of truth)

@@ -1,102 +1,182 @@
 extends Control
 ## HUD + touch controls for Hatchling 3D. Drawn in code; talks to main via `game`.
+##
+## v0.3.3 multi-touch architecture: every pointer (touch index, or MOUSE_ID
+## for the desktop mouse) gets ONE role at press time — "joy", "orbit",
+## "sprint", "eat", "bite", "play" or "ignored" — stored in `touches`.
+## The role never changes while that finger is down, and releasing a finger
+## removes only its own entry. Joystick + orbit + SPRINT + EAT + BITE can
+## therefore all be active at once (headline case: steer + orbit + sprint).
+## Derived state (joy_vec, sprint_held, ...) is recomputed from `touches`
+## after every event; input events are applied immediately in _input, so
+## main's _process sees them the same frame (no one-frame lag).
 
 var game: Node = null
 const Species := preload("res://scripts/species.gd")
+const MOUSE_ID := -100
+const JOY_RADIUS := 70.0
+var touches: Dictionary = {} # pointer id -> {role:String, pos:Vector2, origin:Vector2}
 var joy_active := false
 var joy_id := -1
 var joy_origin := Vector2.ZERO
 var joy_vec := Vector2.ZERO
 var orbit_id := -1
-var orbit_last := Vector2.ZERO
 var sprint_held := false
+var eat_held := false
+var bite_held := false
+var eat_repeat_t := 0.0 # hold-to-repeat timer for EAT/DRINK
 var btn_eat := Rect2()
 var btn_sprint := Rect2()
+var btn_bite := Rect2()
 var btn_play := Rect2()
+var hit_eat := Rect2() # hit areas are larger than the visuals
+var hit_sprint := Rect2()
+var hit_bite := Rect2()
 
 func _ready() -> void:
 	set_anchors_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_layout(get_viewport_rect().size)
 
-func _process(_delta: float) -> void:
+## Button geometry, computed from the viewport (not only during _draw, so
+## hit areas are valid before the first frame and after any resize).
+## Right-thumb column, bottom up: EAT, SPRINT, BITE (largest, on top).
+func _layout(vp: Vector2) -> void:
+	var btn_w := 112.0
+	var btn_h := 60.0
+	var btn_x := vp.x - btn_w - 20.0
+	btn_eat = Rect2(btn_x, vp.y - btn_h - 96.0, btn_w, btn_h)
+	btn_sprint = Rect2(btn_x, vp.y - btn_h * 2.0 - 112.0, btn_w, btn_h)
+	btn_bite = Rect2(vp.x - 124.0 - 16.0, vp.y - btn_h * 2.0 - 112.0 - 76.0, 124.0, 68.0)
+	hit_eat = btn_eat.grow_individual(16, 7, 16, 7)
+	hit_sprint = btn_sprint.grow_individual(16, 7, 16, 7)
+	hit_bite = btn_bite.grow_individual(16, 7, 16, 7)
+	btn_play = Rect2(vp.x * 0.5 - 110, vp.y * 0.80, 220, 62)
+
+func _process(delta: float) -> void:
+	_layout(get_viewport_rect().size)
+	# EAT/DRINK hold-to-repeat: first bite is instant on press; holding
+	# repeats after 0.45s, then every 0.35s (main's eat cooldown also gates).
+	if eat_held and game != null and game.started:
+		eat_repeat_t += delta
+		if eat_repeat_t >= 0.45:
+			eat_repeat_t = 0.10
+			game.try_eat_drink()
+	else:
+		eat_repeat_t = 0.0
+	queue_redraw()
+
+func _role_taken(role: String) -> bool:
+	for id in touches:
+		if touches[id]["role"] == role:
+			return true
+	return false
+
+## Recompute derived control state from the live pointer table.
+func _sync() -> void:
+	joy_active = false
+	joy_id = -1
+	joy_vec = Vector2.ZERO
+	orbit_id = -1
+	sprint_held = false
+	eat_held = false
+	bite_held = false
+	for id in touches:
+		var t: Dictionary = touches[id]
+		match String(t["role"]):
+			"joy":
+				joy_active = true
+				joy_id = id
+				joy_origin = t["origin"]
+				joy_vec = t["vec"]
+			"orbit":
+				orbit_id = id
+			"sprint":
+				sprint_held = true
+			"eat":
+				eat_held = true
+			"bite":
+				bite_held = true
+
+func _press(id: int, pos: Vector2) -> void:
+	if touches.has(id):
+		return
+	_layout(get_viewport_rect().size)
+	var vp := get_viewport_rect().size
+	var role := "ignored"
+	if not game.started:
+		if btn_play.has_point(pos):
+			role = "play"
+			game.start_game()
+	elif hit_bite.has_point(pos):
+		role = "bite"
+		game.try_bite() # instant on touch-down, cooldown-gated in main
+	elif hit_eat.has_point(pos):
+		role = "eat"
+		eat_repeat_t = 0.0
+		game.try_eat_drink() # instant on touch-down, not on release
+	elif hit_sprint.has_point(pos):
+		role = "sprint" # held state; engages this same frame in main
+	elif pos.x < vp.x * 0.48 and pos.y > vp.y * 0.35 and not _role_taken("joy"):
+		role = "joy" # floating origin where the thumb lands
+	elif not _role_taken("orbit"):
+		role = "orbit"
+	touches[id] = {"role": role, "pos": pos, "origin": pos, "vec": Vector2.ZERO}
+	_sync()
+	queue_redraw() # pressed visual state this frame, not next
+
+func _drag(id: int, pos: Vector2, relative: Vector2) -> void:
+	if not touches.has(id):
+		return
+	var t: Dictionary = touches[id]
+	t["pos"] = pos
+	match String(t["role"]):
+		"joy":
+			var off: Vector2 = pos - t["origin"]
+			if off.length() > JOY_RADIUS:
+				# Rolling origin: thumb past the rim drags the base with it,
+				# so direction changes at full tilt respond immediately
+				# instead of waiting for the thumb to re-enter the circle.
+				t["origin"] = pos - off.normalized() * JOY_RADIUS
+				off = off.normalized() * JOY_RADIUS
+			t["vec"] = off / JOY_RADIUS
+		"orbit":
+			game.orbit_camera(relative) # applied now, same frame
+		# Button fingers keep their role even if they slide off the
+		# button (forgiving hold); they never become orbit/joystick.
+	touches[id] = t
+	_sync()
+	queue_redraw()
+
+func _release(id: int) -> void:
+	# Only this finger's role ends; every other finger keeps working.
+	touches.erase(id)
+	_sync()
 	queue_redraw()
 
 func _input(event: InputEvent) -> void:
 	if game == null:
 		return
-	var vp := get_viewport_rect().size
 	if event is InputEventScreenTouch:
 		var e := event as InputEventScreenTouch
-		if not game.started:
-			if e.pressed and btn_play.has_point(e.position):
-				game.start_game()
-			return
 		if e.pressed:
-			if btn_eat.has_point(e.position):
-				game.try_eat_drink()
-			elif btn_sprint.has_point(e.position):
-				sprint_held = true
-			elif e.position.x < vp.x * 0.48 and e.position.y > vp.y * 0.35 and joy_id == -1:
-				joy_id = e.index
-				joy_active = true
-				joy_origin = e.position
-				joy_vec = Vector2.ZERO
-			elif orbit_id == -1:
-				orbit_id = e.index
-				orbit_last = e.position
+			_press(e.index, e.position)
 		else:
-			if e.index == joy_id:
-				joy_id = -1
-				joy_active = false
-				joy_vec = Vector2.ZERO
-			if e.index == orbit_id:
-				orbit_id = -1
-			sprint_held = false
+			_release(e.index)
 	elif event is InputEventScreenDrag:
 		var d := event as InputEventScreenDrag
-		if d.index == joy_id:
-			var off := d.position - joy_origin
-			if off.length() > 70.0:
-				off = off.normalized() * 70.0
-			joy_vec = off / 70.0
-		elif d.index == orbit_id:
-			game.orbit_camera(d.position - orbit_last)
-			orbit_last = d.position
+		_drag(d.index, d.position, d.relative)
 	elif event is InputEventMouseButton:
 		var mb := event as InputEventMouseButton
-		if not game.started:
-			if mb.pressed and mb.button_index == MOUSE_BUTTON_LEFT and btn_play.has_point(mb.position):
-				game.start_game()
-			return
 		if mb.button_index == MOUSE_BUTTON_LEFT:
-			if mb.pressed and btn_eat.has_point(mb.position):
-				game.try_eat_drink()
-			elif mb.pressed and btn_sprint.has_point(mb.position):
-				sprint_held = true
-			elif mb.pressed and mb.position.x < vp.x * 0.48 and mb.position.y > vp.y * 0.35:
-				joy_id = 99
-				joy_active = true
-				joy_origin = mb.position
-				joy_vec = Vector2.ZERO
-			elif mb.pressed:
-				orbit_id = 98
-				orbit_last = mb.position
+			if mb.pressed:
+				_press(MOUSE_ID, mb.position)
 			else:
-				joy_id = -1
-				orbit_id = -1
-				joy_active = false
-				joy_vec = Vector2.ZERO
-				sprint_held = false
+				_release(MOUSE_ID)
 	elif event is InputEventMouseMotion:
 		var mm := event as InputEventMouseMotion
-		if joy_id == 99:
-			var off := mm.position - joy_origin
-			if off.length() > 70.0:
-				off = off.normalized() * 70.0
-			joy_vec = off / 70.0
-		elif orbit_id == 98:
-			game.orbit_camera(mm.position - orbit_last)
-			orbit_last = mm.position
+		if touches.has(MOUSE_ID):
+			_drag(MOUSE_ID, mm.position, mm.relative)
 
 func _center_text(center_x: float, y: float, text: String, font_size: int, color: Color, width: float = 400.0) -> void:
 	draw_string(ThemeDB.fallback_font, Vector2(center_x - width / 2.0, y), text,
@@ -125,7 +205,7 @@ func _draw() -> void:
 		draw_rect(Rect2(Vector2.ZERO, vp), Color(0.04, 0.10, 0.07, 0.55))
 		_center_text(vp.x * 0.5, vp.y * 0.30, "HATCHLING", 64, Color(0.95, 0.85, 0.55), vp.x)
 		_center_text(vp.x * 0.5, vp.y * 0.30 + 44, "Godot 3D  ·  Jurassic Valley", 24, Color(0.85, 0.92, 0.80), vp.x)
-		_center_text(vp.x * 0.5, vp.y * 0.40, "Hatch. Grow. Survive.  Left thumb: move · Right thumb: camera", 16, Color(0.92, 0.95, 0.88), vp.x)
+		_center_text(vp.x * 0.5, vp.y * 0.40, "Hatch. Grow. Survive.  Left thumb: move · Right thumb: camera + buttons", 16, Color(0.92, 0.95, 0.88), vp.x)
 		# Species cards (v0.3.2): who is who in the valley, from the table.
 		var card_y := vp.y * 0.445
 		for id in ["para", "trike", "compy", "raptor"]:
@@ -135,11 +215,11 @@ func _draw() -> void:
 			_center_text(vp.x * 0.5, card_y + 19, "+ %s" % st["strengths"], 13, Color(0.82, 0.90, 0.80), vp.x - 16)
 			_center_text(vp.x * 0.5, card_y + 36, "− %s" % st["weaknesses"], 13, Color(0.92, 0.80, 0.72), vp.x - 16)
 			card_y += 58
-		btn_play = Rect2(vp.x * 0.5 - 110, vp.y * 0.80, 220, 62)
+		_layout(vp)
 		draw_rect(btn_play, Color(0.16, 0.42, 0.20, 0.95))
 		draw_rect(btn_play, Color(0.95, 0.85, 0.55), false, 3.0)
 		_center_text(btn_play.position.x + 110, btn_play.position.y + 41, "PLAY", 30, Color.WHITE, 220)
-		_version_pill(Vector2(vp.x * 0.5, vp.y - 34), "HATCHLING Godot 3D  v0.3.2", 20)
+		_version_pill(Vector2(vp.x * 0.5, vp.y - 34), "HATCHLING Godot 3D  v0.3.3", 20)
 		return
 
 	# Stat bars top-left
@@ -180,18 +260,22 @@ func _draw() -> void:
 			draw_circle(mm_c + Vector2(d["pos"].x, d["pos"].z) * mm_scale, 3.5, Color(0.95, 0.25, 0.2))
 	draw_circle(mm_c + Vector2(game.player_pos.x, game.player_pos.z) * mm_scale, 4.5, Color(1, 0.95, 0.6))
 
-	# Buttons bottom-right, inset from both edges (safe margin)
-	var btn_w := 112.0
-	var btn_h := 60.0
-	var btn_x := vp.x - btn_w - 20.0
-	btn_eat = Rect2(btn_x, vp.y - btn_h - 96.0, btn_w, btn_h)
-	btn_sprint = Rect2(btn_x, vp.y - btn_h * 2.0 - 112.0, btn_w, btn_h)
-	draw_rect(btn_eat, Color(0.13, 0.38, 0.17, 0.88))
-	draw_rect(btn_eat, Color(1, 1, 1, 0.75), false, 2.0)
-	_center_text(btn_eat.position.x + btn_w / 2.0, btn_eat.position.y + 38, game.eat_label(), 20, Color.WHITE, btn_w - 16.0)
-	draw_rect(btn_sprint, Color(0.50, 0.34, 0.10, 0.88) if not sprint_held else Color(0.85, 0.60, 0.15, 0.95))
-	draw_rect(btn_sprint, Color(1, 1, 1, 0.75), false, 2.0)
-	_center_text(btn_sprint.position.x + btn_w / 2.0, btn_sprint.position.y + 38, "SPRINT", 20, Color.WHITE, btn_w - 16.0)
+	# Buttons bottom-right (geometry in _layout): EAT, SPRINT, BITE.
+	# Pressed state is drawn the same frame the finger lands.
+	_layout(vp)
+	draw_rect(btn_eat, Color(0.13, 0.38, 0.17, 0.88) if not eat_held else Color(0.30, 0.72, 0.32, 0.97))
+	draw_rect(btn_eat, Color(1, 1, 1, 0.9 if eat_held else 0.75), false, 3.0 if eat_held else 2.0)
+	_center_text(btn_eat.position.x + btn_eat.size.x / 2.0, btn_eat.position.y + 38, game.eat_label(), 20, Color.WHITE, btn_eat.size.x - 16.0)
+	draw_rect(btn_sprint, Color(0.50, 0.34, 0.10, 0.88) if not sprint_held else Color(0.92, 0.66, 0.16, 0.98))
+	draw_rect(btn_sprint, Color(1, 1, 1, 0.9 if sprint_held else 0.75), false, 3.0 if sprint_held else 2.0)
+	_center_text(btn_sprint.position.x + btn_sprint.size.x / 2.0, btn_sprint.position.y + 38, "SPRINT", 20, Color.WHITE, btn_sprint.size.x - 16.0)
+	# BITE: largest button, top of the column; dark sweep = cooldown left.
+	var bite_frac: float = game.bite_cd_frac()
+	draw_rect(btn_bite, Color(0.55, 0.16, 0.12, 0.92) if not bite_held else Color(0.88, 0.28, 0.18, 0.98))
+	if bite_frac > 0.0:
+		draw_rect(Rect2(btn_bite.position, Vector2(btn_bite.size.x * bite_frac, btn_bite.size.y)), Color(0, 0, 0, 0.45))
+	draw_rect(btn_bite, Color(1, 1, 1, 0.9 if bite_held else 0.75), false, 3.0 if bite_held else 2.0)
+	_center_text(btn_bite.position.x + btn_bite.size.x / 2.0, btn_bite.position.y + 44, "BITE", 26, Color.WHITE, btn_bite.size.x - 16.0)
 
 	# Joystick
 	if joy_active:
@@ -204,4 +288,4 @@ func _draw() -> void:
 		draw_circle(hint, 52, Color(0.04, 0.10, 0.06, 0.26))
 		draw_arc(hint, 52, 0, TAU, 40, Color(1, 1, 1, 0.65), 3.0)
 		draw_circle(hint, 20, Color(0.10, 0.28, 0.14, 0.55))
-	_version_pill(Vector2(vp.x - 58, vp.y - 26), "v0.3.2", 18)
+	_version_pill(Vector2(vp.x - 58, vp.y - 26), "v0.3.3", 18)

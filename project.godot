@@ -21,8 +21,12 @@ window/handheld/orientation="portrait"
 
 [input_devices]
 
-pointing/emulate_touch_from_mouse=true
-pointing/emulate_mouse_from_touch=true
+# v0.3.3: NO input emulation. Emulated mouse-from-touch double-fired every
+# finger through the mouse handler, whose release path cleared joystick/
+# orbit/sprint for ALL fingers. Touch and mouse are handled natively,
+# per-pointer-id, in overlay3d.gd.
+pointing/emulate_touch_from_mouse=false
+pointing/emulate_mouse_from_touch=false
 
 [rendering]
 

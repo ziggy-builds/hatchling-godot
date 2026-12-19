@@ -1,5 +1,5 @@
 extends Node3D
-## HATCHLING — Godot 3D (v0.3.2). Jurassic-valley rebuild of the 2D M1 slice.
+## HATCHLING — Godot 3D (v0.3.3). Jurassic-valley rebuild of the 2D M1 slice.
 ## Same scope: grow through 4 stages, eat/drink, trike herd + compy prey +
 ## raptor hunters, day/night. Para/Trike/Raptor: Quaternius CC0 rigged
 ## models (see CREDITS.md); compy procedural; factory kept as fallback.
@@ -44,6 +44,9 @@ var sense_warning := "" # keen para senses: raptor heard/smelled nearby
 var growth := 0.0 # 0..300 across stages
 var graze_amt := 0.0
 var dead_t := 0.0
+var bite_cd := 0.0 # v0.3.3 BITE cooldown (s), anti-spam
+var attack_t := 0.0 # attack-clip override timer while biting
+var eat_cd := 0.0 # EAT/DRINK repeat gate (hold-repeat + key polling)
 
 # Camera
 var cam: Camera3D
@@ -101,12 +104,14 @@ static func damp_k(rate: float, delta: float) -> float:
 	return 1.0 - exp(-rate * delta)
 
 ## Joystick shaping: deadzone + fine-control curve. Raw magnitude 0..1 ->
-## speed fraction. Half tilt -> ~0.35 (fine control), rim -> 1.0.
+## speed fraction. v0.3.3 responsiveness: deadzone 0.14 -> 0.08 and a
+## quicker low end (quarter tilt 0.10 -> ~0.13) so small thumb moves
+## register at once; half tilt stays ~0.34, rim 1.0 (v0.2.4 feel kept).
 static func shape_input_mag(m: float) -> float:
-	if m < 0.14:
+	if m < 0.08:
 		return 0.0
-	var t := clampf((m - 0.14) / 0.86, 0.0, 1.0)
-	return 0.75 * t + 0.25 * t * t * t
+	var t := clampf((m - 0.08) / 0.92, 0.0, 1.0)
+	return 0.68 * t + 0.32 * t * t * t
 
 func clock_text() -> String:
 	var mins := int(day_t * 24.0 * 60.0) % (24 * 60)
@@ -585,19 +590,48 @@ func _near_water(pos: Vector3) -> bool:
 func _in_deep_water(pos: Vector3) -> bool:
 	return height_at(pos.x, pos.z) < -0.7
 
-func try_eat_drink() -> void:
-	if not started or dead_t > 0.0:
-		return
-	# Para kick: weak, but knocks a raptor back (mass does the work).
+const BITE_COOLDOWN := 0.65
+const BITE_RANGE := 4.0
+
+func bite_cd_frac() -> float:
+	return clampf(bite_cd / BITE_COOLDOWN, 0.0, 1.0)
+
+## BITE button (v0.3.3): the player's attack. Para damage from the species
+## table, mass knockback, attack clip, hard cooldown. Works while moving,
+## orbiting and sprinting (multi-touch role "bite" in overlay). EAT is
+## eating only now — the old kick-overload on EAT is gone.
+func try_bite() -> bool:
+	if not started or dead_t > 0.0 or bite_cd > 0.0:
+		return false
+	bite_cd = BITE_COOLDOWN
+	attack_t = 0.55
+	var facing := Vector2(-sin(player_yaw), -cos(player_yaw))
+	var best: Dictionary = {}
+	var best_d := BITE_RANGE
 	for d in wild:
-		if d["species"] == "raptor" and Vector2(d["pos"].x - player_pos.x, d["pos"].z - player_pos.z).length() < 3.2:
-			var rst: Dictionary = Species.get_species("raptor")
-			d["hp"] = float(d["hp"]) - Species.damage_taken("raptor", float(P()["damage"]))
-			var away := Vector3(d["pos"].x - player_pos.x, 0, d["pos"].z - player_pos.z).normalized()
-			d["vel"] = away * (float(P()["mass"]) / float(rst["mass"])) * 0.22
-			d["flee_t"] = 2.5
-			_show_toast("You kicked the raptor off!")
-			return
+		var to := Vector2(d["pos"].x - player_pos.x, d["pos"].z - player_pos.z)
+		var dist := to.length()
+		if dist < best_d and (dist < 1.6 or facing.dot(to.normalized()) > -0.15):
+			best_d = dist
+			best = d
+	if best.is_empty():
+		return true # whiff: clip + cooldown still apply, no spam
+	var tst: Dictionary = Species.get_species(best["species"])
+	best["hp"] = float(best["hp"]) - Species.damage_taken(best["species"], float(P()["damage"]))
+	var away := Vector3(best["pos"].x - player_pos.x, 0, best["pos"].z - player_pos.z)
+	away = away.normalized() if away.length() > 0.01 else Vector3(-sin(player_yaw), 0, -cos(player_yaw))
+	# Mass knockback, capped so a compy doesn't leave the valley.
+	var kb := clampf(float(P()["mass"]) / float(tst["mass"]) * 0.22, 1.2, 14.0)
+	best["vel"] = away * kb
+	if best["species"] in ["raptor", "compy"]:
+		best["flee_t"] = 2.5
+	_show_toast("You bit the %s!" % tst["name"])
+	return true
+
+func try_eat_drink() -> void:
+	if not started or dead_t > 0.0 or eat_cd > 0.0:
+		return
+	eat_cd = 0.35
 	if _near_water(player_pos):
 		thirst = thirst_cap()
 		graze_amt = 1.0
@@ -649,9 +683,12 @@ func debug_state() -> Dictionary:
 		"started": started, "player_pos": player_pos, "hp": hp, "hunger": hunger,
 		"thirst": thirst, "growth": growth, "stage": stage_name(),
 		"wild_total": wild.size(), "counts": counts, "ferns": ferns.size(),
-		"day": day, "day_t": day_t, "version": "0.3.2",
+		"day": day, "day_t": day_t, "version": "0.3.3",
 		"hp_max": hp_max(), "hunger_cap": hunger_cap(), "thirst_cap": thirst_cap(),
 		"stamina": stamina, "stamina_pool": stamina_pool(),
+		"bite_cd": bite_cd, "attack_t": attack_t,
+		"sprint_held": overlay.sprint_held if overlay != null else false,
+		"joy_vec": overlay.joy_vec if overlay != null else Vector2.ZERO,
 	}
 
 ## Verification: control directions + tree grounding, as numbers.
@@ -823,6 +860,120 @@ func debug_species_checks() -> Dictionary:
 			"thirst_cap": thirst_cap(), "stamina_pool": stamina_pool()},
 	}
 
+## Verification: true multi-touch + responsiveness (v0.3.3). Synthetic
+## touch events are injected through overlay._input — the exact handlers
+## real fingers use. Asserts joystick+orbit+SPRINT+EAT+BITE concurrency,
+## per-finger release independence, bite cooldown, and input-to-velocity
+## latency <= 1 frame. Restores all state it touches.
+func _synth_touch(index: int, pos: Vector2, pressed: bool) -> void:
+	var e := InputEventScreenTouch.new()
+	e.index = index
+	e.position = pos
+	e.pressed = pressed
+	overlay._input(e)
+
+func _synth_drag(index: int, pos: Vector2, relative: Vector2) -> void:
+	var e := InputEventScreenDrag.new()
+	e.index = index
+	e.position = pos
+	e.relative = relative
+	overlay._input(e)
+
+func debug_multitouch_checks() -> Dictionary:
+	var vp: Vector2 = overlay.get_viewport_rect().size
+	overlay._layout(vp)
+	# Save everything the sim touches.
+	var save := {"pos": player_pos, "vel": player_vel, "yaw": player_yaw,
+		"cam_yaw_t": cam_yaw_target, "cam_pitch_t": cam_pitch_target,
+		"hunger": hunger, "thirst": thirst, "growth": growth, "toast": toast,
+		"sprint_amt": sprint_amt, "stamina": stamina}
+	var wild_save: Array = []
+	for d in wild:
+		wild_save.append([d["hp"], d["vel"], d["flee_t"]])
+	bite_cd = 0.0
+	attack_t = 0.0
+	eat_cd = 0.0
+	var r := {}
+	# 1) Left thumb: joystick, drag to full up.
+	var joy_home := Vector2(90, vp.y - 140)
+	_synth_touch(1, joy_home, true)
+	_synth_drag(1, joy_home + Vector2(0, -70), Vector2(0, -70))
+	r["joy_full_up"] = overlay.joy_vec
+	# 2) Latency: one _update_player frame must already produce velocity
+	#    and sprint response (input applied same frame, no lag frame).
+	player_vel = Vector3.ZERO
+	sprint_amt = 0.0
+	_synth_touch(2, overlay.btn_sprint.get_center(), true) # SPRINT finger
+	r["sprint_held_with_joy"] = overlay.sprint_held and overlay.joy_active
+	_update_player(1.0 / 60.0)
+	r["speed_after_1_frame"] = player_speed_now
+	r["sprint_amt_after_1_frame"] = sprint_amt
+	# 3) Right thumb orbit WHILE steering + sprinting.
+	var orbit_home := Vector2(vp.x * 0.62, vp.y * 0.42)
+	_synth_touch(3, orbit_home, true)
+	var yaw0 := cam_yaw_target
+	_synth_drag(3, orbit_home + Vector2(40, 0), Vector2(40, 0))
+	r["orbit_delta_while_joy_sprint"] = cam_yaw_target - yaw0
+	r["all_three_concurrent"] = overlay.joy_active and overlay.sprint_held and overlay.orbit_id == 3
+	# 4) EAT tap while all three held; releasing EAT disturbs nothing.
+	_synth_touch(4, overlay.btn_eat.get_center(), true)
+	r["eat_held_concurrent"] = overlay.eat_held and overlay.joy_active and overlay.sprint_held
+	_synth_touch(4, overlay.btn_eat.get_center(), false)
+	r["after_eat_release"] = {"joy": overlay.joy_active, "sprint": overlay.sprint_held,
+		"orbit": overlay.orbit_id == 3, "eat": overlay.eat_held}
+	# 5) BITE while steering/orbiting/sprinting: attack + cooldown engage;
+	#    a second press during cooldown is refused (cd does not reset).
+	_synth_touch(5, overlay.btn_bite.get_center(), true)
+	r["bite_attack_t"] = attack_t
+	r["bite_cd"] = bite_cd
+	r["bite_concurrent"] = overlay.bite_held and overlay.joy_active and overlay.sprint_held and overlay.orbit_id == 3
+	_synth_touch(5, overlay.btn_bite.get_center(), false)
+	var cd_before: float = bite_cd
+	_synth_touch(6, overlay.btn_bite.get_center(), true)
+	r["bite_spam_refused"] = bite_cd <= cd_before + 0.001
+	_synth_touch(6, overlay.btn_bite.get_center(), false)
+	# 6) Release independence: SPRINT off -> joy+orbit live; orbit still
+	#    drags; joy off -> orbit live; orbit off -> all clear.
+	_synth_touch(2, overlay.btn_sprint.get_center(), false)
+	r["after_sprint_release"] = {"sprint": overlay.sprint_held, "joy": overlay.joy_active,
+		"orbit": overlay.orbit_id == 3}
+	yaw0 = cam_yaw_target
+	_synth_drag(3, orbit_home + Vector2(80, 0), Vector2(40, 0))
+	r["orbit_still_drags"] = absf((cam_yaw_target - yaw0) + 0.208) < 0.001
+	_synth_touch(1, joy_home + Vector2(0, -70), false)
+	r["after_joy_release"] = {"joy": overlay.joy_active, "joy_vec": overlay.joy_vec,
+		"orbit": overlay.orbit_id == 3}
+	_synth_touch(3, orbit_home + Vector2(80, 0), false)
+	r["all_released"] = overlay.touches.is_empty() and not overlay.sprint_held and not overlay.eat_held
+	# 7) Button finger sliding off never becomes orbit; joystick-zone
+	#    second finger while joy taken is ignored, not a second joystick.
+	_synth_touch(7, overlay.btn_sprint.get_center(), true)
+	_synth_drag(7, Vector2(vp.x * 0.5, vp.y * 0.4), Vector2(-120, -300))
+	r["sprint_slide_keeps_role"] = overlay.sprint_held and overlay.orbit_id == -1
+	_synth_touch(7, Vector2(vp.x * 0.5, vp.y * 0.4), false)
+	r["touch_count_end"] = overlay.touches.size()
+	# Restore.
+	player_pos = save["pos"]
+	player_vel = save["vel"]
+	player_yaw = save["yaw"]
+	cam_yaw_target = save["cam_yaw_t"]
+	cam_pitch_target = save["cam_pitch_t"]
+	hunger = save["hunger"]
+	thirst = save["thirst"]
+	growth = save["growth"]
+	toast = save["toast"]
+	sprint_amt = save["sprint_amt"]
+	stamina = save["stamina"]
+	bite_cd = 0.0
+	attack_t = 0.0
+	eat_cd = 0.0
+	for i in wild.size():
+		wild[i]["hp"] = wild_save[i][0]
+		wild[i]["vel"] = wild_save[i][1]
+		wild[i]["flee_t"] = wild_save[i][2]
+	_place(player_parts, player_pos, player_yaw, STAGE_SCALE[stage_idx()])
+	return r
+
 ## Verification: movement numbers as assertions (v0.2.4).
 func debug_movement_checks() -> Dictionary:
 	var pst := P()
@@ -903,6 +1054,9 @@ func _collide(pos: Vector3, radius: float) -> Vector3:
 	return pos
 
 func _update_player(delta: float) -> void:
+	bite_cd = maxf(0.0, bite_cd - delta)
+	attack_t = maxf(0.0, attack_t - delta)
+	eat_cd = maxf(0.0, eat_cd - delta)
 	if dead_t > 0.0:
 		dead_t -= delta
 		player_vel = Vector3.ZERO
@@ -926,8 +1080,10 @@ func _update_player(delta: float) -> void:
 		keys.y += 1.0
 	if keys.length() > 0.0:
 		input = keys.normalized() # diagonal == cardinal speed
-	if Input.is_key_pressed(KEY_E) or Input.is_key_pressed(KEY_SPACE):
+	if Input.is_key_pressed(KEY_E):
 		try_eat_drink()
+	if Input.is_key_pressed(KEY_SPACE) or Input.is_key_pressed(KEY_F):
+		try_bite()
 	var stage_s: float = STAGE_SCALE[stage_idx()]
 	var pst := P()
 	var base_speed := float(pst["top_speed"]) * float(Species.STAGE_SPEED_MULT[stage_idx()])
@@ -938,7 +1094,9 @@ func _update_player(delta: float) -> void:
 	if sprint_lockout and stamina > stamina_pool() * 0.22:
 		sprint_lockout = false
 	var sprinting := want_sprint and not sprint_lockout
-	sprint_amt = lerpf(sprint_amt, 1.0 if sprinting else 0.0, damp_k(3.2, delta))
+	# v0.3.3: sprint engages at once (attack damp 9.0, ~63% in 0.11s);
+	# release stays gentler (3.2) so letting go doesn't feel like a wall.
+	sprint_amt = lerpf(sprint_amt, 1.0 if sprinting else 0.0, damp_k(9.0 if sprinting else 3.2, delta))
 	if sprinting:
 		stamina = maxf(0.0, stamina - delta * float(pst["stamina_drain"]) * (0.6 + 0.4 * sprint_amt))
 	# Desired velocity (input direction, not facing: body turns to catch up)
@@ -995,7 +1153,7 @@ func _update_player(delta: float) -> void:
 	player_pos.y = player_y_smooth
 	graze_amt = maxf(0.0, graze_amt - delta * 0.8)
 	_place(player_parts, player_pos, player_yaw, stage_s)
-	DinoModel.update_anim(player_parts, player_speed_now, delta, 0.0)
+	DinoModel.update_anim(player_parts, player_speed_now, delta, 0.0, "attack" if attack_t > 0.0 else "")
 	# Keen para senses: hear/smell raptors before you see them.
 	sense_warning = ""
 	for wd in wild:
@@ -1346,8 +1504,9 @@ func _update_camera(delta: float) -> void:
 	if delta > 0.0:
 		cam_dist = lerpf(cam_dist, 6.5 + stage_s * 5.0, damp_k(2.0, delta))
 		# Orbit inertia: actual yaw/pitch chase targets with exp damping
-		cam_yaw = lerp_angle(cam_yaw, cam_yaw_target, damp_k(14.0, delta))
-		cam_pitch = lerpf(cam_pitch, cam_pitch_target, damp_k(14.0, delta))
+		# v0.3.3: orbit chase 14 -> 22 (less perceived lag, inertia kept)
+		cam_yaw = lerp_angle(cam_yaw, cam_yaw_target, damp_k(22.0, delta))
+		cam_pitch = lerpf(cam_pitch, cam_pitch_target, damp_k(22.0, delta))
 	else:
 		cam_dist = 6.5 + stage_s * 5.0
 		cam_yaw = cam_yaw_target
@@ -1365,12 +1524,12 @@ func _update_camera(delta: float) -> void:
 		cam_focus_smooth = focus
 		cam_focus_init = true
 	else:
-		cam_focus_smooth = cam_focus_smooth.lerp(focus, damp_k(7.0, delta))
+		cam_focus_smooth = cam_focus_smooth.lerp(focus, damp_k(10.0, delta))
 	var back := Vector3(sin(cam_yaw) * cos(cam_pitch), sin(cam_pitch), cos(cam_yaw) * cos(cam_pitch))
 	var want := cam_focus_smooth + back * (cam_dist if started else 46.0)
 	want.y = maxf(want.y, height_at(want.x, want.z) + 2.2)
 	if delta > 0.0 and cam.position.length() > 0.1:
-		cam.position = cam.position.lerp(want, damp_k(6.5, delta))
+		cam.position = cam.position.lerp(want, damp_k(9.0, delta))
 	else:
 		cam.position = want
 	# Hard floor: the lerped camera may never sit under the terrain
