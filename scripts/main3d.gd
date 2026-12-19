@@ -1,5 +1,5 @@
 extends Node3D
-## HATCHLING — Godot 3D (v0.4.0). Jurassic-valley rebuild of the 2D M1 slice.
+## HATCHLING — Godot 3D (v0.4.1). Jurassic-valley rebuild of the 2D M1 slice.
 ## Same scope: grow through 4 stages, eat/drink, trike herd + compy prey +
 ## raptor hunters, day/night. Para/Trike/Raptor: Quaternius CC0 rigged
 ## models (see CREDITS.md); compy procedural; factory kept as fallback.
@@ -76,7 +76,8 @@ var ferns: Array = [] # {pos:Vector3, amount:float, idx:int}
 var fern_mm: MultiMesh
 var wild: Array = [] # dino dicts
 var overlay: Control
-var water_mat: StandardMaterial3D
+var water_mat: ShaderMaterial # v0.4.1 depth-faded shoreline water
+var water_mi: MeshInstance3D # lake mesh, for shore verification
 var tree_debug: Array = [] # {x,z,bottom} trunk bases, for grounding checks
 var colliders: Array = [] # {x,z,r} trunk/rock circles for slide collision
 var terrain_mi: MeshInstance3D
@@ -279,6 +280,7 @@ const TERRAIN_SHADER := """
 shader_type spatial;
 render_mode cull_disabled, diffuse_burley, specular_schlick_ggx;
 uniform sampler2D detail_tex : source_color, filter_linear_mipmap, repeat_enable;
+uniform float water_y = 0.15;
 varying vec3 wpos;
 varying vec3 wnormal;
 varying vec4 weights;
@@ -313,7 +315,15 @@ void fragment() {
 	vec3 dirt = mix(vec3(0.30, 0.22, 0.13), vec3(0.42, 0.32, 0.19), fine);
 	float strata = 0.5 + 0.5 * sin(wpos.y * 2.6 + fbm(p * 0.3) * 3.0);
 	vec3 rock = mix(vec3(0.20, 0.19, 0.18), vec3(0.36, 0.34, 0.31), strata * 0.6 + fine * 0.4);
-	vec3 sand = mix(vec3(0.52, 0.44, 0.27), vec3(0.62, 0.53, 0.34), fine);
+	// v0.4.1 shoreline grading: dry sand above, a darker wet band
+	// hugging the waterline, olive-brown lakebed below. Height-driven
+	// so lake and river banks grade identically with no hard edge.
+	vec3 dry_sand = mix(vec3(0.52, 0.44, 0.27), vec3(0.64, 0.55, 0.35), fine);
+	vec3 wet_sand = mix(vec3(0.30, 0.24, 0.15), vec3(0.38, 0.31, 0.19), fine);
+	float wet = 1.0 - smoothstep(water_y + 0.04, water_y + 0.62, wpos.y);
+	vec3 sand = mix(dry_sand, wet_sand, wet);
+	float bed = 1.0 - smoothstep(water_y - 1.1, water_y - 0.05, wpos.y);
+	sand = mix(sand, vec3(0.24, 0.27, 0.16), bed * 0.55);
 	vec3 col = grass * w.r + dirt * w.g + rock * w.b + sand * w.a;
 	// Triplanar detail grain: cliff faces sample side planes, no stretch
 	vec3 blend = pow(abs(wnormal), vec3(4.0));
@@ -323,8 +333,9 @@ void fragment() {
 		+ texture(detail_tex, wpos.xy / 14.0).g * blend.z;
 	col *= 0.82 + grain * 0.36;
 	ALBEDO = col;
-	ROUGHNESS = 0.96;
-	SPECULAR = 0.25;
+	// Wet sand sheens a little; everything else stays matte.
+	ROUGHNESS = mix(0.96, 0.52, w.a * wet);
+	SPECULAR = mix(0.25, 0.55, w.a * wet);
 }
 """
 
@@ -372,6 +383,7 @@ func _build_terrain() -> void:
 	var m := ShaderMaterial.new()
 	m.shader = sh
 	m.set_shader_parameter("detail_tex", _detail_texture())
+	m.set_shader_parameter("water_y", WATER_Y)
 	mi.material_override = m
 	# v0.2.3: ground must never vanish — shader is cull_disabled and the
 	# AABB spans the whole valley so frustum culling can't drop it.
@@ -386,8 +398,16 @@ func _splat_weights(x: float, z: float, h: float, nrm: Vector3) -> Color:
 	var rock := _smooth(0.16, 0.45, slope) + _smooth(9.0, 22.0, h) * 0.7
 	var ld := Vector2(x - LAKE_C.x, z - LAKE_C.z).length()
 	var river_d := absf((x - 6.0) * 0.83 - (z + 40.0) * 0.55)
-	var sand := _smooth(0.85, 0.25, h) * _smooth(105.0, 78.0, ld)
-	sand += _smooth(0.35, -0.2, h) * _smooth(13.0, 6.0, river_d) * 0.8
+	# v0.4.1: sand is now the dominant shore layer, not a tint over
+	# grass. Lake: strong from the lakebed through the wet band to dry
+	# sand, grading out to grass bank by h~1.3 / ld~105. River banks
+	# get the same treatment by channel distance + height.
+	var lake_shore := _smooth(1.05, 0.40, h) * _smooth(100.0, 80.0, ld)
+	var lake_bed := _smooth(0.35, -0.9, h) * _smooth(102.0, 76.0, ld)
+	var river_shore := _smooth(0.95, 0.25, h) * _smooth(16.0, 8.0, river_d) \
+		* _smooth(-78.0, -55.0, z) * _smooth(158.0, 128.0, z)
+	var sand := lake_shore * 2.2 + lake_bed * 3.4 + river_shore * 2.2
+	var shore_amt := clampf(maxf(lake_shore, river_shore), 0.0, 1.0)
 	# Worn dirt path: spawn clearing to the lake's south shore
 	var pa := Vector2(24, 30)
 	var pb := Vector2(-8, -38)
@@ -396,7 +416,10 @@ func _splat_weights(x: float, z: float, h: float, nrm: Vector3) -> Color:
 	var dirt := _smooth(4.2, 1.6, path_d) * 0.85
 	dirt += _smooth(0.55, 0.85, _fbm(x * 0.03 - 1.2, z * 0.03) * 0.5 + 0.5) * 0.35 # dry clearings
 	dirt += _smooth(12.0, 7.0, river_d) * _smooth(0.4, 1.0, h) * 0.4 # levee banks
-	var grass := 1.0
+	# Grass and dirt yield to the shore so the transition reads
+	# grass -> dry sand -> wet sand -> water with no abrupt seam.
+	dirt *= 1.0 - shore_amt * 0.75
+	var grass := 1.0 - shore_amt * 0.94
 	var total := grass + dirt + rock + sand
 	return Color(grass / total, dirt / total, rock / total, sand / total)
 
@@ -440,72 +463,177 @@ func _detail_texture() -> ImageTexture:
 			img.set_pixel(x, y, Color(mul * 0.97, mul, mul * 0.92))
 	return ImageTexture.create_from_image(img)
 
+## v0.4.1 shoreline water (Cat screenshot: lake read as a flat pale
+## disc with a hard straight edge). Root cause: a uniform-alpha
+## cylinder of radius LAKE_R+6=58m whose rim sat INSIDE the real
+## waterline (~63m), floating over the beach shelf. Now: custom
+## polar-grid lake + river ribbon meshes extending well past the
+## waterline, with per-vertex baked depth (COLOR.r encodes
+## depth_m = water_y - height_at(x,z), the analytic truth) driving a
+## depth-fade shader — transparent over wet sand, pale turquoise in
+## the shallows (lakebed shows through), deep blue-green at centre,
+## animated foam at the waterline, ripple normals + fresnel sky
+## reflection. GL Compatibility safe: no depth texture, no screen
+## reads; depth is baked from height_at, so it cannot drift from
+## gameplay wade/drink depths.
+const WATER_SHADER := """
+shader_type spatial;
+render_mode blend_mix, cull_disabled, diffuse_burley, specular_schlick_ggx;
+uniform vec4 shallow_color : source_color = vec4(0.16, 0.46, 0.48, 1.0);
+uniform vec4 deep_color : source_color = vec4(0.012, 0.17, 0.30, 0.93);
+uniform vec4 sky_color : source_color = vec4(0.30, 0.52, 0.72, 1.0);
+varying vec3 wpos;
+varying float depth_m;
+float hash12(vec2 p) {
+	vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+	p3 += dot(p3, p3.yzx + 33.33);
+	return fract((p3.x + p3.y) * p3.z);
+}
+float vnoise(vec2 p) {
+	vec2 i = floor(p);
+	vec2 f = fract(p);
+	vec2 u = f * f * (3.0 - 2.0 * f);
+	return mix(mix(hash12(i), hash12(i + vec2(1, 0)), u.x),
+		mix(hash12(i + vec2(0, 1)), hash12(i + vec2(1, 1)), u.x), u.y);
+}
+float fbm(vec2 p) {
+	return vnoise(p) * 0.55 + vnoise(p * 2.17) * 0.30 + vnoise(p * 4.53) * 0.15;
+}
+void vertex() {
+	wpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	depth_m = COLOR.r * 4.5 - 0.5;
+	// Gentle swell away from shore; shoreline itself stays put so the
+	// foam line hugs the waterline instead of breathing over the sand.
+	float swell = smoothstep(0.25, 1.6, depth_m);
+	VERTEX.y += swell * 0.035 * sin(TIME * 1.15 + wpos.x * 0.16 + wpos.z * 0.11);
+}
+void fragment() {
+	vec2 p = wpos.xz;
+	float d = max(depth_m, 0.0);
+	// Depth gradient: exponential so the first metre does most of the
+	// work — shallows stay clear enough to read the sandy bed.
+	float depth_t = 1.0 - exp(-d * 0.80);
+	vec3 col = mix(shallow_color.rgb, deep_color.rgb, depth_t);
+	// Moving ripple normals (two scrolling wave sets) so the surface
+	// catches light instead of reading as flat plastic.
+	float w1 = sin(p.x * 1.9 + TIME * 1.5 + fbm(p * 0.35 + TIME * 0.05) * 4.0);
+	float w2 = cos(p.y * 2.3 - TIME * 1.15 + fbm(p * 0.28 - TIME * 0.04) * 4.0);
+	NORMAL_MAP = vec3(0.5 + w1 * 0.055, 0.5 + w2 * 0.055, 1.0);
+	NORMAL_MAP_DEPTH = 1.0;
+	// Fresnel sky reflection, capped so grazing angles deepen toward
+	// sky blue instead of washing out to the old pale disc.
+	float fres = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 3.0);
+	col = mix(col, sky_color.rgb, 0.10 + fres * 0.34);
+	// Soft shoreline alpha: fully transparent where terrain is at or
+	// above the waterline, building through the shallows.
+	float edge = smoothstep(0.0, 0.42, depth_m);
+	float alpha = mix(0.10, deep_color.a, pow(depth_t, 0.62)) * edge;
+	// Animated foam at the waterline: noise-scrolled lace in the
+	// 0..0.30m depth band, pulsing gently with the swell.
+	float band = (1.0 - smoothstep(0.03, 0.30, d)) * smoothstep(-0.02, 0.05, depth_m);
+	float lace = fbm(p * 1.35 + vec2(TIME * 0.10, -TIME * 0.07));
+	float pulse = 0.16 * sin(TIME * 1.35 - d * 16.0);
+	float foam = band * smoothstep(0.50, 0.78, lace + pulse);
+	col = mix(col, vec3(0.93, 0.97, 0.96), foam * 0.80);
+	alpha = max(alpha, foam * 0.60 * edge);
+	ALBEDO = col;
+	ALPHA = alpha;
+	ROUGHNESS = 0.08 + 0.14 * fbm(p * 0.8 + TIME * 0.06);
+	SPECULAR = 0.70;
+	METALLIC = 0.0;
+}
+"""
+
+## Encode baked water depth into vertex colour: depth_m in [-0.5, 4.0].
+static func _depth_color(water_y: float, h: float) -> Color:
+	var depth := water_y - h
+	return Color(clampf((depth + 0.5) / 4.5, 0.0, 1.0), 0.0, 0.0, 1.0)
+
+func _water_mesh_instance(verts: PackedVector3Array, colors: PackedColorArray,
+		idx: PackedInt32Array) -> MeshInstance3D:
+	var normals := PackedVector3Array()
+	var tangents := PackedFloat32Array()
+	var uvs := PackedVector2Array()
+	for v in verts:
+		normals.append(Vector3.UP)
+		tangents.append_array([1.0, 0.0, 0.0, 1.0])
+		uvs.append(Vector2(v.x, v.z) * 0.05)
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = verts
+	arrays[Mesh.ARRAY_NORMAL] = normals
+	arrays[Mesh.ARRAY_TANGENT] = tangents
+	arrays[Mesh.ARRAY_COLOR] = colors
+	arrays[Mesh.ARRAY_TEX_UV] = uvs
+	arrays[Mesh.ARRAY_INDEX] = idx
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	var mi := MeshInstance3D.new()
+	mi.mesh = mesh
+	mi.material_override = water_mat
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mi.custom_aabb = AABB(Vector3(-220, -2, -220), Vector3(440, 6, 440))
+	add_child(mi)
+	return mi
+
 func _build_water() -> void:
-	water_mat = StandardMaterial3D.new()
-	# v0.3.7: deeper blue-green, less cyan (old 0.01/0.19/0.33 at 0.78
-	# over pale lakebed + saturation 1.32 read as a cyan plastic strip).
-	# Slightly more opaque + lower roughness so sky reflection carries it.
-	water_mat.albedo_color = Color(0.015, 0.20, 0.32, 0.86)
-	water_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	water_mat.roughness = 0.10
-	water_mat.metallic = 0.08
-	water_mat.metallic_specular = 0.65
-	var lake := MeshInstance3D.new()
-	var cyl := CylinderMesh.new()
-	cyl.top_radius = LAKE_R + 6.0
-	cyl.bottom_radius = LAKE_R + 6.0
-	cyl.height = 0.25
-	cyl.radial_segments = 48
-	lake.mesh = cyl
-	lake.material_override = water_mat
-	lake.position = Vector3(LAKE_C.x, WATER_Y, LAKE_C.z)
-	add_child(lake)
-	# River strip flowing south-east
-	var river := MeshInstance3D.new()
-	var plane := PlaneMesh.new()
-	plane.size = Vector2(11, 230)
-	river.mesh = plane
-	river.material_override = water_mat
-	river.position = Vector3(38, WATER_Y - 0.35, 45)
-	river.rotation.y = 0.58
-	add_child(river)
-	# Shore foam ring: flat annulus hugging the lake edge, alpha fading
-	# outward, so water meets sand with a soft edge instead of a hard
-	# cyan disc rim. Cheap: 64-seg strip, unshaded, no shadow.
-	var foam_verts := PackedVector3Array()
-	var foam_colors := PackedColorArray()
-	var foam_idx := PackedInt32Array()
-	var foam_segs := 64
-	for i in foam_segs + 1:
-		var a := TAU * float(i % foam_segs) / float(foam_segs)
-		var dir := Vector2(cos(a), sin(a))
-		var wob := 1.0 + 0.05 * sin(a * 7.0) + 0.03 * sin(a * 13.0)
-		var inner := LAKE_C + Vector3(dir.x, 0, dir.y) * (LAKE_R + 1.5) * wob
-		var outer := LAKE_C + Vector3(dir.x, 0, dir.y) * (LAKE_R + 8.0) * wob
-		foam_verts.append(Vector3(inner.x, WATER_Y + 0.03, inner.z))
-		foam_verts.append(Vector3(outer.x, WATER_Y + 0.03, outer.z))
-		foam_colors.append(Color(0.92, 0.96, 0.97, 0.34))
-		foam_colors.append(Color(0.92, 0.96, 0.97, 0.0))
-	for i in foam_segs:
-		var a2 := i * 2
-		foam_idx.append_array([a2, a2 + 1, a2 + 2, a2 + 1, a2 + 3, a2 + 2])
-	var foam_arrays := []
-	foam_arrays.resize(Mesh.ARRAY_MAX)
-	foam_arrays[Mesh.ARRAY_VERTEX] = foam_verts
-	foam_arrays[Mesh.ARRAY_COLOR] = foam_colors
-	foam_arrays[Mesh.ARRAY_INDEX] = foam_idx
-	var foam_mesh := ArrayMesh.new()
-	foam_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, foam_arrays)
-	var foam_mat := StandardMaterial3D.new()
-	foam_mat.vertex_color_use_as_albedo = true
-	foam_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	foam_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	foam_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-	var foam := MeshInstance3D.new()
-	foam.mesh = foam_mesh
-	foam.material_override = foam_mat
-	foam.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	add_child(foam)
+	var sh := Shader.new()
+	sh.code = WATER_SHADER
+	water_mat = ShaderMaterial.new()
+	water_mat.shader = sh
+	# Lake: polar grid, rings denser across the beach shelf (50-70m)
+	# where depth changes fastest, extending to 86m — well past the
+	# ~63m waterline — so the alpha fade, not the mesh rim, ends the
+	# water. 96 segments x 17 rings ≈ 3.1k tris, one draw call.
+	var radii := [0.0, 9.0, 18.0, 27.0, 36.0, 43.0, 48.0, 52.0, 55.0,
+		58.0, 60.5, 63.0, 65.5, 68.0, 72.0, 78.0, 86.0]
+	var segs := 96
+	var verts := PackedVector3Array()
+	var colors := PackedColorArray()
+	var idx := PackedInt32Array()
+	for ri in radii.size():
+		var r: float = radii[ri]
+		for si in segs:
+			var a := TAU * float(si) / float(segs)
+			var x := LAKE_C.x + cos(a) * r
+			var z := LAKE_C.z + sin(a) * r
+			verts.append(Vector3(x, WATER_Y, z))
+			colors.append(_depth_color(WATER_Y, height_at(x, z)))
+	for ri in radii.size() - 1:
+		for si in segs:
+			var a0 := ri * segs + si
+			var b0 := ri * segs + (si + 1) % segs
+			var c0 := (ri + 1) * segs + si
+			var d0 := (ri + 1) * segs + (si + 1) % segs
+			idx.append_array([a0, c0, b0, b0, c0, d0])
+	water_mi = _water_mesh_instance(verts, colors, idx)
+	# River: ribbon following the analytic channel centreline
+	# (river_d = |(x-6)*0.83 - (z+40)*0.55| = 0), 19m wide with
+	# cross-segments so both banks get the same depth fade + foam.
+	# ~52 length steps x 8 across ≈ 0.8k tris, one draw call.
+	var dir := Vector2(0.553, 0.834) # along channel, south-east
+	var side := Vector2(0.834, -0.553) # across channel
+	var base := Vector2(6.0, -40.0)
+	var offsets := [-9.5, -7.0, -4.5, -2.2, 0.0, 2.2, 4.5, 7.0, 9.5]
+	var rverts := PackedVector3Array()
+	var rcolors := PackedColorArray()
+	var ridx := PackedInt32Array()
+	var steps := 54
+	for k in steps + 1:
+		var t := lerpf(-14.0, 222.0, float(k) / float(steps))
+		var c := base + dir * t
+		for off in offsets:
+			var p := c + side * float(off)
+			rverts.append(Vector3(p.x, WATER_Y, p.y))
+			rcolors.append(_depth_color(WATER_Y, height_at(p.x, p.y)))
+	for k in steps:
+		for oi in offsets.size() - 1:
+			var a0 := k * offsets.size() + oi
+			var b0 := a0 + 1
+			var c0 := a0 + offsets.size()
+			var d0 := c0 + 1
+			ridx.append_array([a0, c0, b0, b0, c0, d0])
+	_water_mesh_instance(rverts, rcolors, ridx)
 	# Mist sheets over the lake and valley floor
 	var mist_mat := StandardMaterial3D.new()
 	mist_mat.albedo_color = Color(0.70, 0.80, 0.84, 0.028)
@@ -954,7 +1082,7 @@ func debug_state() -> Dictionary:
 		"started": started, "player_pos": player_pos, "hp": hp, "hunger": hunger,
 		"thirst": thirst, "growth": growth, "stage": stage_name(),
 		"wild_total": wild.size(), "counts": counts, "ferns": ferns.size(),
-		"day": day, "day_t": day_t, "version": "0.4.0",
+		"day": day, "day_t": day_t, "version": "0.4.1",
 		"hp_max": hp_max(), "hunger_cap": hunger_cap(), "thirst_cap": thirst_cap(),
 		"stamina": stamina, "stamina_pool": stamina_pool(),
 		"bite_cd": bite_cd, "attack_t": attack_t,
@@ -1067,6 +1195,59 @@ func debug_terrain_checks() -> Dictionary:
 		"steep_frac_playable": float(steep) / float(maxi(total, 1)),
 		"shader_material": terrain_mi.material_override is ShaderMaterial}
 
+## Verification: v0.4.1 shoreline — baked water depth matches
+## height_at, alpha model fades at the waterline, sand dominates the
+## shore band and yields to grass inland, river banks likewise.
+func debug_shore_checks() -> Dictionary:
+	# Baked depth on the lake mesh vs analytic truth
+	var arrays: Array = (water_mi.mesh as ArrayMesh).surface_get_arrays(0)
+	var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	var cols: PackedColorArray = arrays[Mesh.ARRAY_COLOR]
+	var depth_err := 0.0
+	for i in verts.size():
+		var baked := cols[i].r * 4.5 - 0.5
+		var truth := clampf(WATER_Y - height_at(verts[i].x, verts[i].z), -0.5, 4.0)
+		depth_err = maxf(depth_err, absf(baked - truth))
+	# South-shore transect: depth, modelled alpha (mirrors shader),
+	# splat sand/grass weights at each radius
+	var transect := {}
+	var alpha_at := {}
+	for ld in [45.0, 55.0, 60.0, 63.0, 66.0, 72.0, 82.0, 95.0]:
+		var x: float = LAKE_C.x
+		var z: float = LAKE_C.z + float(ld)
+		var h := height_at(x, z)
+		var depth := WATER_Y - h
+		var depth_t := 1.0 - exp(-maxf(depth, 0.0) * 0.80)
+		var edge := _smooth(0.0, 0.42, depth)
+		var alpha := lerpf(0.10, 0.93, pow(depth_t, 0.62)) * edge
+		var w := _splat_weights(x, z, h, Vector3.UP)
+		transect[str(int(ld))] = {"h": h, "depth": depth, "alpha": alpha,
+			"sand": w.a, "grass": w.r}
+		alpha_at[int(ld)] = alpha
+	# River bank transect across the channel at z~45 (centre x from
+	# the channel equation), offsets in metres
+	var river := {}
+	for off in [0.0, 4.5, 7.0, 9.5, 14.0]:
+		var cx := 6.0 + 0.55 / 0.83 * (45.0 + 40.0)
+		var x: float = cx + 0.834 * float(off)
+		var z: float = 45.0 - 0.553 * float(off)
+		var h := height_at(x, z)
+		var w := _splat_weights(x, z, h, Vector3.UP)
+		river[str(off)] = {"h": h, "depth": WATER_Y - h, "sand": w.a, "grass": w.r}
+	var sane := depth_err < 0.02
+	sane = sane and float(alpha_at[45]) > 0.80 # deep water near-opaque
+	sane = sane and float(alpha_at[63]) < 0.35 # waterline nearly clear
+	sane = sane and float(alpha_at[66]) < 0.05 # past shore: invisible
+	sane = sane and float(transect["63"]["sand"]) > 0.55 # wet band is sand
+	sane = sane and float(transect["95"]["grass"]) > float(transect["95"]["sand"])
+	sane = sane and float(river["7.0"]["sand"]) > 0.35 # river bank sand
+	return {"water_verts": verts.size(),
+		"water_tris": (arrays[Mesh.ARRAY_INDEX] as PackedInt32Array).size() / 3.0,
+		"baked_depth_max_err_m": depth_err,
+		"lake_transect_south": transect, "river_transect": river,
+		"water_shader": water_mat != null and water_mat.shader != null,
+		"sane": sane}
+
 ## Verification: sky/grade values across day phases (v0.3.7).
 ## Samples dawn/morning/noon/dusk/night, asserts sane ranges, restores.
 func debug_grade_checks() -> Dictionary:
@@ -1083,7 +1264,7 @@ func debug_grade_checks() -> Dictionary:
 			"sky_top": sky_mat.sky_top_color, "sky_horizon": sky_mat.sky_horizon_color,
 			"fog_color": e.fog_light_color, "fog_density": e.fog_density,
 			"ambient": e.ambient_light_energy, "sun_energy": sun.light_energy,
-			"water": water_mat.albedo_color,
+			"water": water_mat.get_shader_parameter("deep_color"),
 		}
 	# Morning/noon must read bright blue, not murk: blue-dominant sky,
 	# lifted ambient, thin fog. Night stays dark; dawn/dusk warm horizon.
@@ -1969,9 +2150,19 @@ func _update_sun() -> void:
 	e.fog_density = lerpf(0.0016, 0.00055, day_amt) + dusk_amt * 0.00035
 	e.ambient_light_energy = lerpf(0.30, 0.62, day_amt)
 	if water_mat != null:
-		water_mat.albedo_color = (Color(0.01, 0.05, 0.11, 0.86)
-			.lerp(Color(0.015, 0.20, 0.32, 0.86), day_amt)
-			.lerp(Color(0.10, 0.16, 0.22, 0.86), dusk_amt * 0.35))
+		# v0.4.1 depth-shader uniforms follow the day cycle: deep centre,
+		# pale shallows, sky reflection tint. Deep alpha stays >= 0.9 so
+		# the centre reads as water, not glass; edges fade in shader.
+		var deep := Color(0.004, 0.03, 0.07, 0.93) \
+			.lerp(Color(0.012, 0.17, 0.30, 0.93), day_amt) \
+			.lerp(Color(0.07, 0.12, 0.20, 0.93), dusk_amt * 0.35)
+		var shallow := Color(0.02, 0.07, 0.10, 1.0) \
+			.lerp(Color(0.16, 0.46, 0.48, 1.0), day_amt) \
+			.lerp(Color(0.35, 0.30, 0.28, 1.0), dusk_amt * 0.35)
+		water_mat.set_shader_parameter("deep_color", deep)
+		water_mat.set_shader_parameter("shallow_color", shallow)
+		water_mat.set_shader_parameter("sky_color",
+			sky_mat.sky_horizon_color.lerp(Color(0.30, 0.52, 0.72), 0.45))
 
 func _update_camera(delta: float) -> void:
 	var stage_s: float = STAGE_SCALE[stage_idx()]

@@ -8,9 +8,33 @@ You are a young Parasaurolophus in a misty valley: eat ferns to grow through 4 s
 Utahraptors hunt at dusk. Triceratops herds graze and flee; Compsognathus zigzag away.
 4-minute day/night cycle with dawn gold, dusk orange, and moonlit nights.
 
-Version: v0.4.0
+Version: v0.4.1
 
 ## Changelog
+- v0.4.1 (2026-12-19, Cat screenshots: "the water needs its shores
+  fixed for a smooth transition between land and water"): lake read as
+  a flat pale-blue disc with a hard edge. Root cause: uniform-alpha
+  cylinder radius 58m whose rim sat inside the real ~63m waterline.
+  Replaced with custom polar-grid lake (96 segs, rings dense across
+  the beach shelf, extending to 86m) + river ribbon following the
+  analytic channel, per-vertex baked depth (water_y - height_at) in
+  vertex colour driving a depth-fade shader: transparent over wet
+  sand, pale turquoise shallows with sandy lakebed showing through,
+  deep blue-green centre (alpha 0.93), animated noise-lace foam in
+  the 0-0.30m depth band, scrolling ripple normals, capped fresnel
+  sky reflection, gentle swell away from shore. No depth texture —
+  GL Compatibility/web safe, and baked depth cannot drift from
+  gameplay wade/drink depths. Terrain splat: sand now dominant shore
+  layer (was a tint over grass), grading grass -> dry sand -> dark
+  wet band (height-driven in shader, slight sheen) -> olive lakebed;
+  river banks same treatment. Old static foam ring removed (shader
+  foam replaces it). Perf: lake 3,072 tris + river ~864 tris, 2 draw
+  calls. Verified via debug_shore_checks: baked depth max err
+  0.018m (8-bit colour quantisation), modelled alpha 0.84 at 45m
+  radius / 0.31 at 60m / 0 at waterline, sand 0.98 at waterline
+  yielding to grass 0.73 by 95m, river bank sand 0.93, terrain
+  checks + full MCP suite zero errors. Headless asserts numbers, not
+  pixels — Cat's screenshot is the verdict.
 - v0.4.0 (2026-12-19, Cat: "Work on the terrain using github for
   useful tools"): GitHub terrain candidates evaluated against the
   Godot 4.8 + web export + GL Compatibility gate. Terrain3D v1.1.0
