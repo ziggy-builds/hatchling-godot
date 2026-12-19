@@ -101,6 +101,13 @@ func _center_text(center_x: float, y: float, text: String, font_size: int, color
 	draw_string(ThemeDB.fallback_font, Vector2(center_x - width / 2.0, y), text,
 		HORIZONTAL_ALIGNMENT_CENTER, width, font_size, color)
 
+func _version_pill(center: Vector2, text: String, font_size: int) -> void:
+	var tw := ThemeDB.fallback_font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x
+	var rect := Rect2(center - Vector2(tw / 2.0 + 14, font_size * 0.85), Vector2(tw + 28, font_size * 1.7))
+	draw_rect(rect, Color(0.02, 0.06, 0.04, 0.88))
+	draw_rect(rect, Color(0.95, 0.80, 0.35), false, 2.5)
+	_center_text(center.x, center.y + font_size * 0.36, text, font_size, Color(1.0, 0.88, 0.45), tw + 20)
+
 func _bar(rect: Rect2, frac: float, color: Color, label: String) -> void:
 	draw_rect(rect, Color(0, 0, 0, 0.45))
 	var f := clampf(frac, 0.0, 1.0)
@@ -135,7 +142,7 @@ func _draw() -> void:
 		draw_rect(btn_play, Color(0.16, 0.42, 0.20, 0.95))
 		draw_rect(btn_play, Color(0.95, 0.85, 0.55), false, 3.0)
 		_center_text(btn_play.position.x + 110, btn_play.position.y + 41, "PLAY", 30, Color.WHITE, 220)
-		_center_text(vp.x * 0.5, vp.y - 26, "HATCHLING Godot 3D v0.2.1", 15, Color(1, 1, 1, 0.6), vp.x)
+		_version_pill(Vector2(vp.x * 0.5, vp.y - 34), "HATCHLING Godot 3D  v0.2.2", 20)
 		return
 
 	# Stat bars top-left
@@ -174,10 +181,10 @@ func _draw() -> void:
 	btn_sprint = Rect2(btn_x, vp.y - btn_h * 2.0 - 112.0, btn_w, btn_h)
 	draw_rect(btn_eat, Color(0.13, 0.38, 0.17, 0.88))
 	draw_rect(btn_eat, Color(1, 1, 1, 0.75), false, 2.0)
-	_center_text(btn_eat.position.x + btn_w / 2.0, btn_eat.position.y + 38, game.eat_label(), 20, Color.WHITE, btn_w)
+	_center_text(btn_eat.position.x + btn_w / 2.0, btn_eat.position.y + 38, game.eat_label(), 20, Color.WHITE, btn_w - 16.0)
 	draw_rect(btn_sprint, Color(0.50, 0.34, 0.10, 0.88) if not sprint_held else Color(0.85, 0.60, 0.15, 0.95))
 	draw_rect(btn_sprint, Color(1, 1, 1, 0.75), false, 2.0)
-	_center_text(btn_sprint.position.x + btn_w / 2.0, btn_sprint.position.y + 38, "SPRINT", 20, Color.WHITE, btn_w)
+	_center_text(btn_sprint.position.x + btn_w / 2.0, btn_sprint.position.y + 38, "SPRINT", 20, Color.WHITE, btn_w - 16.0)
 
 	# Joystick
 	if joy_active:
@@ -190,5 +197,4 @@ func _draw() -> void:
 		draw_circle(hint, 52, Color(0.04, 0.10, 0.06, 0.26))
 		draw_arc(hint, 52, 0, TAU, 40, Color(1, 1, 1, 0.65), 3.0)
 		draw_circle(hint, 20, Color(0.10, 0.28, 0.14, 0.55))
-	draw_string(font, Vector2(vp.x - 94, vp.y - 14), "v0.2.1",
-		HORIZONTAL_ALIGNMENT_RIGHT, 80, 14, Color(1, 1, 1, 0.55))
+	_version_pill(Vector2(vp.x - 58, vp.y - 26), "v0.2.2", 18)

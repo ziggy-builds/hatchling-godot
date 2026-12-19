@@ -1,5 +1,5 @@
 extends Node3D
-## HATCHLING — Godot 3D (v0.2.1). Jurassic-valley rebuild of the 2D M1 slice.
+## HATCHLING — Godot 3D (v0.2.2). Jurassic-valley rebuild of the 2D M1 slice.
 ## Same scope: grow through 4 stages, eat/drink, trike herd + compy prey +
 ## raptor hunters, day/night. Original procedural models/materials only.
 
@@ -124,10 +124,10 @@ func _build_environment() -> void:
 	sun.light_energy = 1.25
 	add_child(sun)
 	sky_mat = ProceduralSkyMaterial.new()
-	sky_mat.sky_top_color = Color(0.14, 0.36, 0.72)
-	sky_mat.sky_horizon_color = Color(0.52, 0.70, 0.82)
+	sky_mat.sky_top_color = Color(0.07, 0.27, 0.66)
+	sky_mat.sky_horizon_color = Color(0.28, 0.53, 0.74)
 	sky_mat.ground_bottom_color = Color(0.10, 0.16, 0.09)
-	sky_mat.ground_horizon_color = Color(0.36, 0.48, 0.40)
+	sky_mat.ground_horizon_color = Color(0.16, 0.30, 0.22)
 	sky_mat.sun_angle_max = 24.0
 	var sky := Sky.new()
 	sky.sky_material = sky_mat
@@ -135,15 +135,15 @@ func _build_environment() -> void:
 	e.background_mode = Environment.BG_SKY
 	e.sky = sky
 	e.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-	e.ambient_light_energy = 0.52
+	e.ambient_light_energy = 0.42
 	e.fog_enabled = true
-	e.fog_light_color = Color(0.55, 0.68, 0.72)
-	e.fog_density = 0.0011
+	e.fog_light_color = Color(0.30, 0.47, 0.55)
+	e.fog_density = 0.00055
 	e.tonemap_mode = Environment.TONE_MAPPER_FILMIC
 	e.adjustment_enabled = true
-	e.adjustment_brightness = 0.98
-	e.adjustment_contrast = 1.06
-	e.adjustment_saturation = 1.18
+	e.adjustment_brightness = 0.94
+	e.adjustment_contrast = 1.12
+	e.adjustment_saturation = 1.32
 	e.glow_enabled = false
 	env = WorldEnvironment.new()
 	env.environment = e
@@ -156,12 +156,12 @@ func _build_terrain() -> void:
 	var normals := PackedVector3Array()
 	var colors := PackedColorArray()
 	var idx := PackedInt32Array()
-	var grass_a := Color(0.15, 0.36, 0.12)
-	var grass_b := Color(0.26, 0.46, 0.16)
-	var dry := Color(0.45, 0.42, 0.20)
-	var sand := Color(0.62, 0.53, 0.34)
-	var rock := Color(0.30, 0.30, 0.28)
-	var jungle := Color(0.08, 0.26, 0.11)
+	var grass_a := Color(0.07, 0.26, 0.06)
+	var grass_b := Color(0.15, 0.37, 0.09)
+	var dry := Color(0.32, 0.30, 0.13)
+	var sand := Color(0.45, 0.37, 0.22)
+	var rock := Color(0.20, 0.20, 0.19)
+	var jungle := Color(0.03, 0.18, 0.06)
 	for j in n + 1:
 		for i in n + 1:
 			var x := -size / 2.0 + size * float(i) / float(n)
@@ -209,7 +209,7 @@ func _build_terrain() -> void:
 
 func _build_water() -> void:
 	water_mat = StandardMaterial3D.new()
-	water_mat.albedo_color = Color(0.03, 0.30, 0.42, 0.86)
+	water_mat.albedo_color = Color(0.01, 0.19, 0.33, 0.90)
 	water_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	water_mat.roughness = 0.18
 	water_mat.metallic = 0.05
@@ -234,7 +234,7 @@ func _build_water() -> void:
 	add_child(river)
 	# Mist sheets over the lake and valley floor
 	var mist_mat := StandardMaterial3D.new()
-	mist_mat.albedo_color = Color(0.82, 0.90, 0.92, 0.045)
+	mist_mat.albedo_color = Color(0.70, 0.80, 0.84, 0.028)
 	mist_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	mist_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	mist_mat.no_depth_test = false
@@ -318,7 +318,7 @@ func _build_vegetation() -> void:
 		canopy2_t.append(Transform3D(tb.scaled(Vector3(0.72, 0.55, 0.72)),
 			Vector3(p.x + rng.randf_range(-1.2, 1.2), p.y + 6.5 * sy, p.z + rng.randf_range(-1.2, 1.2))))
 		var g := rng.randf_range(0.0, 1.0)
-		canopy_c.append(Color(0.06 + g * 0.09, 0.23 + g * 0.16, 0.08 + g * 0.06))
+		canopy_c.append(Color(0.03 + g * 0.06, 0.15 + g * 0.13, 0.04 + g * 0.04))
 	var trunk_mat := StandardMaterial3D.new()
 	trunk_mat.albedo_color = Color(0.26, 0.18, 0.11)
 	trunk_mat.roughness = 0.95
@@ -352,7 +352,7 @@ func _build_vegetation() -> void:
 	var palm_c: Array = []
 	for i in palm_top_t.size():
 		var g := rng.randf_range(0.0, 1.0)
-		palm_c.append(Color(0.07 + g * 0.08, 0.26 + g * 0.15, 0.09 + g * 0.05))
+		palm_c.append(Color(0.04 + g * 0.06, 0.18 + g * 0.13, 0.05 + g * 0.04))
 	_multimesh(canopy_mesh, canopy_mat, palm_top_t, palm_c)
 	# --- Ferns (food) ---
 	var fern_mesh := SphereMesh.new()
@@ -361,7 +361,7 @@ func _build_vegetation() -> void:
 	fern_mesh.radial_segments = 8
 	fern_mesh.rings = 5
 	var fern_mat := StandardMaterial3D.new()
-	fern_mat.albedo_color = Color(0.55, 0.85, 0.55)
+	fern_mat.albedo_color = Color(0.30, 0.62, 0.30)
 	fern_mat.roughness = 0.9
 	fern_mm = MultiMesh.new()
 	fern_mm.transform_format = MultiMesh.TRANSFORM_3D
@@ -373,7 +373,7 @@ func _build_vegetation() -> void:
 		var p := _scatter_pos(6, 190, 2)
 		ferns.append({"pos": p, "amount": 1.0, "idx": i, "scale": rng.randf_range(0.8, 1.5)})
 		_fern_transform(i)
-		fern_mm.set_instance_color(i, Color(0.10 + rng.randf() * 0.10, 0.38 + rng.randf() * 0.18, 0.12))
+		fern_mm.set_instance_color(i, Color(0.05 + rng.randf() * 0.07, 0.26 + rng.randf() * 0.14, 0.07))
 	var fern_mmi := MultiMeshInstance3D.new()
 	fern_mmi.multimesh = fern_mm
 	fern_mmi.material_override = fern_mat
@@ -386,7 +386,7 @@ func _build_vegetation() -> void:
 	tuft_mesh.height = 0.85
 	tuft_mesh.radial_segments = 5
 	var tuft_mat := StandardMaterial3D.new()
-	tuft_mat.albedo_color = Color(0.20, 0.42, 0.15)
+	tuft_mat.albedo_color = Color(0.10, 0.30, 0.08)
 	tuft_mat.roughness = 0.95
 	var tuft_t: Array = []
 	for i in 1600:
@@ -403,7 +403,7 @@ func _build_vegetation() -> void:
 	rock_mesh.radial_segments = 8
 	rock_mesh.rings = 5
 	var rock_mat := StandardMaterial3D.new()
-	rock_mat.albedo_color = Color(0.34, 0.33, 0.30)
+	rock_mat.albedo_color = Color(0.23, 0.22, 0.20)
 	rock_mat.roughness = 0.98
 	var rock_t: Array = []
 	for i in 90:
@@ -422,7 +422,7 @@ func _fern_transform(i: int) -> void:
 
 func _build_mountains() -> void:
 	var mtn_mat := StandardMaterial3D.new()
-	mtn_mat.albedo_color = Color(0.20, 0.31, 0.26)
+	mtn_mat.albedo_color = Color(0.11, 0.21, 0.17)
 	mtn_mat.roughness = 1.0
 	var snow_mat := StandardMaterial3D.new()
 	snow_mat.albedo_color = Color(0.88, 0.92, 0.95)
@@ -573,7 +573,7 @@ func debug_state() -> Dictionary:
 		"started": started, "player_pos": player_pos, "hp": hp, "hunger": hunger,
 		"thirst": thirst, "growth": growth, "stage": stage_name(),
 		"wild_total": wild.size(), "counts": counts, "ferns": ferns.size(),
-		"day": day, "day_t": day_t, "version": "0.2.1",
+		"day": day, "day_t": day_t, "version": "0.2.2",
 	}
 
 ## Verification: control directions + tree grounding, as numbers.
@@ -896,19 +896,19 @@ func _update_sun() -> void:
 	sun.rotation = Vector3(-maxf(elev, -0.25) * 1.15 - 0.12, azim, 0.35)
 	var day_amt := clampf(elev * 1.6, 0.0, 1.0)
 	var dusk_amt := clampf(1.0 - absf(elev) * 2.6, 0.0, 1.0) * (1.0 if elev > -0.12 else 0.25)
-	sun.light_energy = lerpf(0.18, 1.12, day_amt)
+	sun.light_energy = lerpf(0.16, 1.04, day_amt)
 	sun.light_color = Color(0.55, 0.65, 0.95).lerp(Color(1.0, 0.97, 0.90), day_amt).lerp(Color(1.0, 0.55, 0.28), dusk_amt * 0.75)
-	sky_mat.sky_top_color = Color(0.02, 0.04, 0.12).lerp(Color(0.14, 0.36, 0.72), day_amt).lerp(Color(0.38, 0.24, 0.42), dusk_amt * 0.5)
-	sky_mat.sky_horizon_color = Color(0.07, 0.10, 0.20).lerp(Color(0.52, 0.70, 0.82), day_amt).lerp(Color(0.95, 0.50, 0.26), dusk_amt * 0.8)
+	sky_mat.sky_top_color = Color(0.02, 0.04, 0.12).lerp(Color(0.07, 0.27, 0.66), day_amt).lerp(Color(0.38, 0.24, 0.42), dusk_amt * 0.5)
+	sky_mat.sky_horizon_color = Color(0.07, 0.10, 0.20).lerp(Color(0.28, 0.53, 0.74), day_amt).lerp(Color(0.95, 0.50, 0.26), dusk_amt * 0.8)
 	sky_mat.ground_horizon_color = sky_mat.sky_horizon_color.darkened(0.25)
 	var e := env.environment
-	e.fog_light_color = sky_mat.sky_horizon_color.lerp(Color(0.62, 0.74, 0.78), 0.20)
+	e.fog_light_color = sky_mat.sky_horizon_color.lerp(Color(0.32, 0.50, 0.56), 0.35)
 	# v0.2.0 noon fog 0.0034 white-outed the valley at gameplay range;
 	# 0.0011 leaves the floor clear and only hazes the mountain ring.
-	e.fog_density = lerpf(0.0024, 0.0011, day_amt) + dusk_amt * 0.0007
-	e.ambient_light_energy = lerpf(0.30, 0.55, day_amt)
+	e.fog_density = lerpf(0.0016, 0.00055, day_amt) + dusk_amt * 0.00035
+	e.ambient_light_energy = lerpf(0.26, 0.42, day_amt)
 	if water_mat != null:
-		water_mat.albedo_color = Color(0.02, 0.08, 0.16, 0.88).lerp(Color(0.03, 0.30, 0.42, 0.86), day_amt)
+		water_mat.albedo_color = Color(0.01, 0.06, 0.13, 0.90).lerp(Color(0.01, 0.19, 0.33, 0.90), day_amt)
 
 func _update_camera(delta: float) -> void:
 	var stage_s: float = STAGE_SCALE[stage_idx()]

@@ -8,9 +8,18 @@ You are a young Parasaurolophus in a misty valley: eat ferns to grow through 4 s
 Utahraptors hunt at dusk. Triceratops herds graze and flee; Compsognathus zigzag away.
 4-minute day/night cycle with dawn gold, dusk orange, and moonlit nights.
 
-Version: v0.2.1
+Version: v0.2.2
 
 ## Changelog
+- v0.2.2 (2026-12-19): CACHE-BUSTING deploys — Cat's Chrome served the cached
+  v0.2.1-predecessor build ("nothing changed"). Every deploy now exports with
+  a versioned base name (hatchling-v022.html/.js/.wasm/.pck) and docs/index.html
+  is a tiny loader that fetches docs/version.json with cache:no-store and
+  redirects to the current build, so a stale cache can never serve an old game
+  again. Use ./deploy_web.sh X.Y.Z for every future deploy. Also: stronger
+  colour grade (noon fog 0.0011 → 0.00055, ambient 0.55 → 0.42, deeper
+  terrain/canopy/water/sky, saturation 1.32) and an unmissable gold version
+  pill on title screen + HUD corner.
 - v0.2.1 (2026-12-19, from Cat's device screenshot): fixed inverted movement
   (both joystick axes) and orbit direction; trees/palms grounded (trunk base
   sunk 0.35m, sampled terrain height); fog/exposure rebalanced (noon fog
@@ -50,5 +59,5 @@ via MultiMesh. Wild dinosaurs: 32 (12 trike / 15 compy / 5 raptor).
 
 ## Run / export
 - Run: `godot --path .`
-- Web export: `godot --headless --path . --export-release Web export/web/index.html`
-  (thread support off — no COOP/COEP headers needed; GitHub Pages serves `docs/`)
+- Web deploy: `./deploy_web.sh X.Y.Z` — versioned export + cache-busting loader
+  into `docs/` (thread support off — no COOP/COEP headers needed; Pages serves `docs/`)
