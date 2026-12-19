@@ -8,9 +8,15 @@ You are a young Parasaurolophus in a misty valley: eat ferns to grow through 4 s
 Utahraptors hunt at dusk. Triceratops herds graze and flee; Compsognathus zigzag away.
 4-minute day/night cycle with dawn gold, dusk orange, and moonlit nights.
 
-Version: v0.3.0
+Version: v0.3.1
 
 ## Changelog
+- v0.3.1 (2026-12-19, Cat: "Left and right look camera is inverted"):
+  horizontal orbit drag flipped to FPS-style look — drag right turns the
+  VIEW right (cam_yaw decreases; the old sign orbited the camera body
+  right, turning the view left). Vertical pitch and all movement/
+  joystick directions unchanged from v0.2.4. debug_checks orbit
+  assertion updated to the new sign (drag-right delta now negative).
 - v0.3.0 (2026-12-19, Cat picked from recommendations): Quaternius
   "Animated LowPoly Dinosaurs" (CC0, see CREDITS.md) — Para/Trike/Raptor
   are now rigged GLB models with skeletal idle/walk/run/attack/death clips,

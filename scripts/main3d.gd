@@ -1,5 +1,5 @@
 extends Node3D
-## HATCHLING — Godot 3D (v0.3.0). Jurassic-valley rebuild of the 2D M1 slice.
+## HATCHLING — Godot 3D (v0.3.1). Jurassic-valley rebuild of the 2D M1 slice.
 ## Same scope: grow through 4 stages, eat/drink, trike herd + compy prey +
 ## raptor hunters, day/night. Para/Trike/Raptor: Quaternius CC0 rigged
 ## models (see CREDITS.md); compy procedural; factory kept as fallback.
@@ -532,9 +532,13 @@ func _add_wild(species: String, pos: Vector3, scl: float) -> void:
 	_place(parts, pos, d["yaw"], scl)
 
 func orbit_camera(delta_px: Vector2) -> void:
-	# Drag right -> camera orbits right around the player (back vector
-	# (sin yaw, cos yaw) swings toward +X). v0.2.0 had this inverted.
-	cam_yaw_target += delta_px.x * 0.0052
+	# FPS-style look (v0.3.1, Cat: left/right look inverted): drag right
+	# => view turns right => cam_yaw DECREASES. Camera forward is
+	# (-sin yaw, -cos yaw); d(forward)/d(yaw) = -camera_right, so a
+	# smaller yaw rotates the view toward camera-right. (The old += sign
+	# orbited the camera body right around the player, which turns the
+	# VIEW left.) Vertical pitch sign unchanged.
+	cam_yaw_target -= delta_px.x * 0.0052
 	cam_pitch_target = clampf(cam_pitch_target + delta_px.y * 0.004, 0.18, 1.15)
 
 ## Joystick/keyboard input -> world movement yaw. Model faces -Z at yaw 0,
@@ -611,7 +615,7 @@ func debug_state() -> Dictionary:
 		"started": started, "player_pos": player_pos, "hp": hp, "hunger": hunger,
 		"thirst": thirst, "growth": growth, "stage": stage_name(),
 		"wild_total": wild.size(), "counts": counts, "ferns": ferns.size(),
-		"day": day, "day_t": day_t, "version": "0.3.0",
+		"day": day, "day_t": day_t, "version": "0.3.1",
 	}
 
 ## Verification: control directions + tree grounding, as numbers.
@@ -625,7 +629,7 @@ func debug_checks() -> Dictionary:
 		var y := input_move_yaw(inp)
 		var dir := Vector3(-sin(y), 0, -cos(y))
 		dirs[dir_name] = {"dot_fwd": dir.dot(fwd), "dot_right": dir.dot(right)}
-	# Orbit: drag right must increase cam_yaw (camera orbits right)
+	# Orbit (FPS-style look): drag right must DECREASE cam_yaw (view turns right)
 	var yaw_before := cam_yaw_target
 	orbit_camera(Vector2(40, 0))
 	var orbit_delta := cam_yaw_target - yaw_before
