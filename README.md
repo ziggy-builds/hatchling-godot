@@ -8,9 +8,31 @@ You are a young Parasaurolophus in a misty valley: eat ferns to grow through 4 s
 Utahraptors hunt at dusk. Triceratops herds graze and flee; Compsognathus zigzag away.
 4-minute day/night cycle with dawn gold, dusk orange, and moonlit nights.
 
-Version: v0.3.3
+Version: v0.3.4
 
 ## Changelog
+- v0.3.4 (2026-12-19, Cat: "Optimize for landscape mode"): responsive
+  layout system — all HUD geometry from overlay3d.compute_layout(vp), a
+  pure function of viewport size; UI scale follows the short edge so
+  buttons are the same physical size in both orientations. Landscape
+  first-class: compact stat bars (270x18) top-left, smaller minimap
+  (r~41-46) top-right, BITE/SPRINT/EAT column flush bottom-right in
+  thumb reach, joystick hint bottom-left, version pill bottom-centre,
+  species cards 4-across with wrapped traits on the title screen.
+  Portrait keeps the v0.3.3 arrangement (stacked cards, taller bars)
+  plus a dismissible "rotate for wider view" hint (tap to dismiss,
+  never shown in landscape). Camera: landscape FOV 68 (vs 62 portrait)
+  + 10% further, title orbit wider/lower; portrait framing unchanged.
+  Project: stretch DISABLED (viewport = real window/canvas pixels in
+  both orientations; canvas_items+expand from either base would shrink
+  the HUD in the other orientation), web canvas_resize_policy=2
+  (Adaptive, fills browser), orientation sensor. Web cannot force
+  rotation — layout adapts. Verified headless via debug_layout_checks:
+  geometry asserted at 915x412 / 844x390 / 412x915 / 1280x720 (buttons
+  on-screen and clear of minimap/bars/version/joystick, cards clear of
+  PLAY, rotate hint portrait-only); multi-touch sim now runs at
+  915x412; live landscape camera FOV 68 / dist 10.175 read back.
+  Headless asserts geometry, not pixels — look/feel is Cat's verdict.
 - v0.3.3 (2026-12-19, Cat: "Enhance controls responsiveness and allowing
   multiple button pressing" + "Add bite button"): TRUE MULTI-TOUCH.
   Root bug: project had emulate_mouse_from_touch AND
@@ -132,6 +154,8 @@ growth is how you outrun raptors.
   releasing one finger never cancels the others
 - Desktop: WASD/arrows + Shift sprint + E eat/drink + Space/F bite +
   mouse drag orbit, simultaneously
+- Landscape recommended (wider view, thumb-reach button column);
+  portrait fully supported with a dismissible rotate hint
 
 ## Architecture
 - `scripts/species.gd` — species stat table (single source of truth)
@@ -146,7 +170,8 @@ growth is how you outrun raptors.
 - `verify_mcp.mjs` — repeatable MCP verification (validate, run headless, live-state asserts)
 - `legacy2d/` — the 2D M1 source, preserved. Also tagged `m1-2d` in git history.
 
-Renderer: GL Compatibility (web-safe), portrait 412×915, MSAA 2x, 0.85 render scale.
+Renderer: GL Compatibility (web-safe), responsive landscape/portrait (stretch disabled,
+viewport = device pixels; layout by aspect), MSAA 2x, 0.85 render scale.
 Instancing: ~300 trees (+canopy layers), 46 palms, 200 ferns, 1600 grass tufts, 90 rocks
 via MultiMesh. Wild dinosaurs: 32 (12 trike / 15 compy / 5 raptor).
 

@@ -12,12 +12,19 @@ config/description="3D Jurassic valley: grow from hatchling through 4 stages, tr
 
 [display]
 
-window/size/viewport_width=412
-window/size/viewport_height=915
-window/stretch/mode="canvas_items"
+# v0.3.4 landscape-first responsive: stretch DISABLED so the viewport is
+# the real window/canvas size in device pixels in BOTH orientations (web
+# canvas_resize_policy=2 Adaptive fills the browser). canvas_items+expand
+# from a landscape base would shrink the HUD in portrait and vice versa.
+# overlay3d.compute_layout() reflows the HUD by aspect at runtime; web
+# cannot force rotation, so layout adapts both ways. Base size below is
+# only the initial desktop window size.
+window/size/viewport_width=915
+window/size/viewport_height=412
+window/stretch/mode="disabled"
 window/size/mode=0
-window/stretch/aspect="keep"
-window/handheld/orientation="portrait"
+window/stretch/aspect="ignore"
+window/handheld/orientation="sensor"
 
 [input_devices]
 

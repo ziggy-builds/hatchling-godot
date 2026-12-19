@@ -1,5 +1,5 @@
 extends Node3D
-## HATCHLING — Godot 3D (v0.3.3). Jurassic-valley rebuild of the 2D M1 slice.
+## HATCHLING — Godot 3D (v0.3.4). Jurassic-valley rebuild of the 2D M1 slice.
 ## Same scope: grow through 4 stages, eat/drink, trike herd + compy prey +
 ## raptor hunters, day/night. Para/Trike/Raptor: Quaternius CC0 rigged
 ## models (see CREDITS.md); compy procedural; factory kept as fallback.
@@ -7,6 +7,7 @@ extends Node3D
 const DinoFactory := preload("res://scripts/dino_factory.gd")
 const DinoModel := preload("res://scripts/dino_model.gd")
 const Species := preload("res://scripts/species.gd") # v0.3.2 stat table
+const Overlay := preload("res://scripts/overlay3d.gd") # v0.3.4 responsive layout
 
 const WORLD_R := 195.0
 const LAKE_C := Vector3(-18, 0, -105)
@@ -560,6 +561,22 @@ func _add_wild(species: String, pos: Vector3, scl: float) -> void:
 	wild.append(d)
 	_place(parts, pos, d["yaw"], scl)
 
+## v0.3.4 camera framing per orientation. Landscape already gains
+## horizontal FOV from aspect; a wider vertical FOV (68 vs 62) + 10%
+## further camera keeps the player + threats readable in the short
+## frame. Portrait framing is exactly v0.3.3. Pure function of size so
+## headless layout checks can assert it for any viewport.
+static func camera_params(vp: Vector2) -> Dictionary:
+	var landscape := vp.x > vp.y * 1.05
+	return {"landscape": landscape, "aspect": vp.x / maxf(vp.y, 1.0),
+		"base_fov": 68.0 if landscape else 62.0,
+		"dist_mult": 1.10 if landscape else 1.0,
+		"title_dist": 52.0 if landscape else 46.0,
+		"title_pitch": 0.30 if landscape else 0.34}
+
+func _camera_params() -> Dictionary:
+	return camera_params(get_viewport().get_visible_rect().size)
+
 func orbit_camera(delta_px: Vector2) -> void:
 	# FPS-style look (v0.3.1, Cat: left/right look inverted): drag right
 	# => view turns right => cam_yaw DECREASES. Camera forward is
@@ -683,7 +700,7 @@ func debug_state() -> Dictionary:
 		"started": started, "player_pos": player_pos, "hp": hp, "hunger": hunger,
 		"thirst": thirst, "growth": growth, "stage": stage_name(),
 		"wild_total": wild.size(), "counts": counts, "ferns": ferns.size(),
-		"day": day, "day_t": day_t, "version": "0.3.3",
+		"day": day, "day_t": day_t, "version": "0.3.4",
 		"hp_max": hp_max(), "hunger_cap": hunger_cap(), "thirst_cap": thirst_cap(),
 		"stamina": stamina, "stamina_pool": stamina_pool(),
 		"bite_cd": bite_cd, "attack_t": attack_t,
@@ -880,6 +897,10 @@ func _synth_drag(index: int, pos: Vector2, relative: Vector2) -> void:
 	overlay._input(e)
 
 func debug_multitouch_checks() -> Dictionary:
+	# Run the sim at landscape phone size (headless window is 64x64 and
+	# stretch is disabled, so viewport = window size).
+	var old_size := get_tree().root.size
+	get_tree().root.size = Vector2i(915, 412)
 	var vp: Vector2 = overlay.get_viewport_rect().size
 	overlay._layout(vp)
 	# Save everything the sim touches.
@@ -972,7 +993,69 @@ func debug_multitouch_checks() -> Dictionary:
 		wild[i]["vel"] = wild_save[i][1]
 		wild[i]["flee_t"] = wild_save[i][2]
 	_place(player_parts, player_pos, player_yaw, STAGE_SCALE[stage_idx()])
+	r["sim_viewport"] = vp
+	get_tree().root.size = old_size
 	return r
+
+## Verification: responsive layout geometry (v0.3.4). Asserts rects from
+## overlay.compute_layout() at phone landscape/portrait + desktop sizes:
+## everything on-screen, buttons clear of minimap/bars/version/joystick,
+## title cards clear of PLAY, rotate hint portrait-only. Headless asserts
+## GEOMETRY, not pixels — look/feel remain Cat's phone verdict.
+func debug_layout_checks() -> Dictionary:
+	# Headless window is 64x64; stretch is disabled (viewport = window),
+	# so set a real landscape phone size to assert live camera framing.
+	var old_size := get_tree().root.size
+	get_tree().root.size = Vector2i(915, 412)
+	_update_camera(0.0)
+	var sizes := {"915x412": Vector2(915, 412), "844x390": Vector2(844, 390),
+		"412x915": Vector2(412, 915), "1280x720": Vector2(1280, 720)}
+	var out := {}
+	for key in sizes:
+		var vp: Vector2 = sizes[key]
+		var lay: Dictionary = Overlay.compute_layout(vp)
+		var screen := Rect2(Vector2.ZERO, vp)
+		var mm_r: float = lay["mm_radius"]
+		var mm_rect := Rect2(lay["mm_center"] - Vector2(mm_r, mm_r), Vector2(mm_r, mm_r) * 2.0)
+		var joy_r: float = lay["joy_hint_radius"]
+		var joy_rect := Rect2(lay["joy_hint_center"] - Vector2(joy_r, joy_r), Vector2(joy_r, joy_r) * 2.0)
+		var btns: Array = [lay["btn_bite"], lay["btn_sprint"], lay["btn_eat"]]
+		var inside := true
+		var clear := true
+		for b in btns:
+			inside = inside and screen.encloses(b)
+			clear = clear and not b.intersects(mm_rect) and not b.intersects(joy_rect) \
+				and not b.intersects(lay["version_pill"])
+			for bar in lay["bars"]:
+				inside = inside and screen.encloses(bar)
+				clear = clear and not b.intersects(bar)
+		var cards_ok := true
+		var cards: Array = lay["cards"]
+		for i in cards.size():
+			cards_ok = cards_ok and screen.encloses(cards[i]) \
+				and not cards[i].intersects(lay["btn_play"])
+			for j in range(i + 1, cards.size()):
+				cards_ok = cards_ok and not cards[i].intersects(cards[j])
+		out[key] = {
+			"landscape": lay["landscape"], "ui_scale": lay["ui"],
+			"buttons_inside": inside, "buttons_clear": clear,
+			"minimap_inside": screen.encloses(mm_rect),
+			"joystick_hint_inside": screen.encloses(joy_rect),
+			"version_inside": screen.encloses(lay["version_pill"]),
+			"toast_inside": screen.encloses(lay["toast_rect"]),
+			"cards_ok": cards_ok, "play_inside": screen.encloses(lay["btn_play"]),
+			"rotate_hint_shown": (lay["rotate_hint"] as Rect2).size.x > 0.0,
+			"btn_bite": lay["btn_bite"], "btn_sprint": lay["btn_sprint"],
+			"btn_eat": lay["btn_eat"], "mm_radius": mm_r,
+			"bar_size": (lay["bars"][0] as Rect2).size,
+			"camera": camera_params(vp),
+		}
+	out["current_viewport"] = get_viewport().get_visible_rect().size
+	out["current_camera"] = _camera_params()
+	out["cam_fov_now"] = cam.fov if cam != null else -1.0
+	out["cam_dist_now"] = cam_dist
+	get_tree().root.size = old_size
+	return out
 
 ## Verification: movement numbers as assertions (v0.2.4).
 func debug_movement_checks() -> Dictionary:
@@ -1501,14 +1584,16 @@ func _update_sun() -> void:
 
 func _update_camera(delta: float) -> void:
 	var stage_s: float = STAGE_SCALE[stage_idx()]
+	var cp := _camera_params() # v0.3.4: landscape framing
+	var dist_target := (6.5 + stage_s * 5.0) * float(cp["dist_mult"])
 	if delta > 0.0:
-		cam_dist = lerpf(cam_dist, 6.5 + stage_s * 5.0, damp_k(2.0, delta))
+		cam_dist = lerpf(cam_dist, dist_target, damp_k(2.0, delta))
 		# Orbit inertia: actual yaw/pitch chase targets with exp damping
 		# v0.3.3: orbit chase 14 -> 22 (less perceived lag, inertia kept)
 		cam_yaw = lerp_angle(cam_yaw, cam_yaw_target, damp_k(22.0, delta))
 		cam_pitch = lerpf(cam_pitch, cam_pitch_target, damp_k(22.0, delta))
 	else:
-		cam_dist = 6.5 + stage_s * 5.0
+		cam_dist = dist_target
 		cam_yaw = cam_yaw_target
 		cam_pitch = cam_pitch_target
 	var focus := player_pos + Vector3(0, 1.6 * stage_s + 0.6, 0)
@@ -1518,15 +1603,15 @@ func _update_camera(delta: float) -> void:
 		cam_yaw_target += delta * 0.05
 		cam_yaw = cam_yaw_target
 		focus = Vector3(0, 3.0, -30)
-		cam_pitch = 0.34
-		cam_pitch_target = 0.34
+		cam_pitch = float(cp["title_pitch"])
+		cam_pitch_target = float(cp["title_pitch"])
 	if not cam_focus_init or delta <= 0.0:
 		cam_focus_smooth = focus
 		cam_focus_init = true
 	else:
 		cam_focus_smooth = cam_focus_smooth.lerp(focus, damp_k(10.0, delta))
 	var back := Vector3(sin(cam_yaw) * cos(cam_pitch), sin(cam_pitch), cos(cam_yaw) * cos(cam_pitch))
-	var want := cam_focus_smooth + back * (cam_dist if started else 46.0)
+	var want := cam_focus_smooth + back * (cam_dist if started else float(cp["title_dist"]))
 	want.y = maxf(want.y, height_at(want.x, want.z) + 2.2)
 	if delta > 0.0 and cam.position.length() > 0.1:
 		cam.position = cam.position.lerp(want, damp_k(9.0, delta))
@@ -1537,7 +1622,7 @@ func _update_camera(delta: float) -> void:
 	cam.position.y = maxf(cam.position.y, height_at(cam.position.x, cam.position.z) + 1.6)
 	cam.position.y = maxf(cam.position.y, WATER_Y + 1.2)
 	# Subtle sprint FOV kick
-	var target_fov := 62.0 + 5.0 * sprint_amt
+	var target_fov := float(cp["base_fov"]) + 5.0 * sprint_amt
 	cam.fov = lerpf(cam.fov, target_fov, damp_k(4.0, delta)) if delta > 0.0 else target_fov
 	cam.look_at(cam_focus_smooth, Vector3.UP)
 

@@ -17,7 +17,7 @@ const proj = process.env.HOME + '/workspace/godot/hatchling-godot';
 async function call(name, args) {
   const r = await send('tools/call', { name, arguments: args });
   const text = r.result?.content?.map(c => c.text ?? '').join('') ?? JSON.stringify(r.error ?? r);
-  console.log('\n=== ' + name + ' isError=' + (r.result?.isError ?? false) + ' ===\n' + text.slice(0, 2600));
+  console.log('\n=== ' + name + ' isError=' + (r.result?.isError ?? false) + ' ===\n' + text.slice(0, 6500));
   return text;
 }
 await call('get_project_info', { projectPath: proj });
@@ -43,6 +43,7 @@ await sleep(1200);
 await call('game_eval', { code: 'var s = get_tree().current_scene\nreturn {"speed_after_release_1p2s": s.player_speed_now, "checks": s.debug_checks(), "move": s.debug_movement_checks()}' });
 await call('game_eval', { code: 'var s = get_tree().current_scene\nreturn s.debug_dino_checks()' });
 await call('game_eval', { code: 'var s = get_tree().current_scene\nvar r = s.debug_species_checks()\nr.erase("table")\nreturn r' });
+await call('game_eval', { code: 'var s = get_tree().current_scene\nreturn s.debug_layout_checks()' });
 await call('game_eval', { code: 'var s = get_tree().current_scene\nreturn s.debug_multitouch_checks()' });
 await call('get_debug_output', {});
 await call('stop_project', {});
