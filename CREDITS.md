@@ -20,6 +20,19 @@ commercial use, no attribution required (credited here anyway).
 Files in `assets/dinos/`: `parasaurolophus.glb`, `triceratops.glb`,
 `velociraptor.glb` (unmodified downloads; scaled/tinted at runtime).
 
+## Terrain approach (v0.4.0)
+
+No third-party terrain code or assets are shipped. Candidates were
+evaluated on GitHub: Terrain3D (TokisanGames, MIT,
+https://github.com/TokisanGames/Terrain3D) and TerraBrush (spimort,
+MIT, https://github.com/spimort/TerraBrush) are C++ GDExtensions with
+experimental web builds; HTerrain (Zylann, MIT,
+https://github.com/Zylann/godot_heightmap_plugin) is pure GDScript but
+editor/heightmap-centric. The shipped splat-shader design follows the
+pure-GDScript approach of godot-mobile-terrain-editor (Stefan Lacio,
+MIT, https://github.com/stfnlacio/godot-mobile-terrain-editor); the
+shader and height function here are original to this project.
+
 ## Everything else
 
 World, terrain, vegetation, Compsognathus model, code and audio-free systems

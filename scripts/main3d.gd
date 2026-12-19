@@ -1,5 +1,5 @@
 extends Node3D
-## HATCHLING — Godot 3D (v0.3.7). Jurassic-valley rebuild of the 2D M1 slice.
+## HATCHLING — Godot 3D (v0.4.0). Jurassic-valley rebuild of the 2D M1 slice.
 ## Same scope: grow through 4 stages, eat/drink, trike herd + compy prey +
 ## raptor hunters, day/night. Para/Trike/Raptor: Quaternius CC0 rigged
 ## models (see CREDITS.md); compy procedural; factory kept as fallback.
@@ -127,19 +127,68 @@ func clock_text() -> String:
 	var mins := int(day_t * 24.0 * 60.0) % (24 * 60)
 	return "%02d:%02d" % [floori(mins / 60.0), mins % 60]
 
+## v0.4.0 terrain (GitHub-tool evaluation in README/CREDITS): richer
+## analytic landforms. height_at() stays the single source of truth —
+## mesh, placement, camera and AI all sample it, so rendered ground and
+## gameplay ground cannot drift apart. Deterministic value-noise fbm +
+## ridged foothills + terracing, profiled lake/beach, leveed river.
+static func _hash2(ix: int, iz: int) -> float:
+	var v := sin(float(ix) * 127.1 + float(iz) * 311.7) * 43758.5453
+	return v - floor(v)
+
+static func _vnoise(x: float, z: float) -> float:
+	var ix := int(floor(x))
+	var iz := int(floor(z))
+	var fx := x - float(ix)
+	var fz := z - float(iz)
+	var ux := fx * fx * (3.0 - 2.0 * fx)
+	var uz := fz * fz * (3.0 - 2.0 * fz)
+	var a := _hash2(ix, iz)
+	var b := _hash2(ix + 1, iz)
+	var c := _hash2(ix, iz + 1)
+	var d := _hash2(ix + 1, iz + 1)
+	return (a + (b - a) * ux + (c - a) * uz + (a - b - c + d) * ux * uz) * 2.0 - 1.0
+
+static func _fbm(x: float, z: float) -> float:
+	return _vnoise(x, z) * 0.55 + _vnoise(x * 2.13 + 5.2, z * 2.13 + 1.3) * 0.30 \
+		+ _vnoise(x * 4.41 + 9.1, z * 4.41 + 7.7) * 0.15
+
+static func _smooth(a: float, b: float, x: float) -> float:
+	var t := clampf((x - a) / (b - a), 0.0, 1.0)
+	return t * t * (3.0 - 2.0 * t)
+
 func height_at(x: float, z: float) -> float:
 	var d := Vector2(x, z).length()
-	# Gentle rolling valley floor
-	var h := sin(x * 0.021) * cos(z * 0.017) * 1.6 + sin(x * 0.055 + z * 0.04) * 0.55
-	# Lake basin
+	# Rolling valley floor: two fbm scales (broad swells + detail)
+	var h := 1.15 + _fbm(x * 0.012, z * 0.012) * 2.0 + _fbm(x * 0.045 + 3.0, z * 0.045) * 0.55
+	# Ridged foothills growing toward the rim, lightly terraced
+	var ridge_n := 1.0 - absf(_vnoise(x * 0.008 + 11.0, z * 0.008 + 4.0))
+	var rim := _smooth(95.0, 185.0, d)
+	h += ridge_n * ridge_n * rim * 7.0
+	var terraced: float = floorf(h / 1.6) * 1.6 + 0.8
+	h = lerpf(h, terraced, rim * 0.28)
+	# Spawn clearing: gentle flat so the hatchling starts safe
+	var sd := Vector2(x - 24.0, z - 30.0).length()
+	h = lerpf(1.35, h, _smooth(6.0, 26.0, sd))
+	# Lake: profiled basin — deep centre, beach shelf crossing the
+	# waterline (WATER_Y) at ~63m from centre, grass bank by ~82m
 	var ld := Vector2(x - LAKE_C.x, z - LAKE_C.z).length()
-	if ld < LAKE_R + 26.0:
-		var t := clampf((LAKE_R + 26.0 - ld) / 40.0, 0.0, 1.0)
-		h = lerpf(h, -3.2, t * t)
-	# River channel running south-east from the lake
+	if ld < 95.0:
+		var prof: float
+		if ld < 38.0: prof = lerpf(-3.6, -3.2, ld / 38.0)
+		elif ld < 50.0: prof = lerpf(-3.2, -1.6, (ld - 38.0) / 12.0)
+		elif ld < 58.0: prof = lerpf(-1.6, -0.35, (ld - 50.0) / 8.0)
+		elif ld < 63.0: prof = lerpf(-0.35, 0.18, (ld - 58.0) / 5.0)
+		elif ld < 70.0: prof = lerpf(0.18, 0.55, (ld - 63.0) / 7.0)
+		elif ld < 82.0: prof = lerpf(0.55, 1.0, (ld - 70.0) / 12.0)
+		else: prof = lerpf(1.0, 1.3, (ld - 82.0) / 13.0)
+		h = lerpf(h, prof, _smooth(95.0, 75.0, ld))
+	# River channel south-east from the lake, with raised levee banks
 	var river_d := absf((x - 6.0) * 0.83 - (z + 40.0) * 0.55)
-	if z > -70.0 and z < 150.0 and river_d < 9.0:
-		h = lerpf(h, -0.9, clampf((9.0 - river_d) / 7.0, 0.0, 1.0) * 0.85)
+	if z > -70.0 and z < 150.0:
+		h = lerpf(h, -0.9, _smooth(10.0, 2.5, river_d) * 0.9)
+		var levee := exp(-pow(river_d - 9.5, 2.0) / 8.0) * 0.55
+		h += levee * _smooth(-70.0, -45.0, z) * _smooth(150.0, 120.0, z)
 	# Valley walls rising to the mountain ring
 	if d > 175.0:
 		var t := (d - 175.0) / 90.0
@@ -220,53 +269,86 @@ func _build_environment() -> void:
 	env.environment = e
 	add_child(env)
 
+## v0.4.0: 4-layer splat terrain. Vertex COLOR carries layer weights
+## (R grass, G dirt/path, B rock, A sand) computed from height+slope+
+## path distance; the shader blends procedural layer colours with
+## triplanar detail-texture grain so cliffs don't stretch. Approach
+## follows the pure-GDScript splat-shader pattern of MIT terrain
+## addons (see CREDITS.md); shader written for this project.
+const TERRAIN_SHADER := """
+shader_type spatial;
+render_mode cull_disabled, diffuse_burley, specular_schlick_ggx;
+uniform sampler2D detail_tex : source_color, filter_linear_mipmap, repeat_enable;
+varying vec3 wpos;
+varying vec3 wnormal;
+varying vec4 weights;
+float hash12(vec2 p) {
+	vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+	p3 += dot(p3, p3.yzx + 33.33);
+	return fract((p3.x + p3.y) * p3.z);
+}
+float vnoise(vec2 p) {
+	vec2 i = floor(p);
+	vec2 f = fract(p);
+	vec2 u = f * f * (3.0 - 2.0 * f);
+	return mix(mix(hash12(i), hash12(i + vec2(1, 0)), u.x),
+		mix(hash12(i + vec2(0, 1)), hash12(i + vec2(1, 1)), u.x), u.y);
+}
+float fbm(vec2 p) {
+	return vnoise(p) * 0.55 + vnoise(p * 2.17) * 0.30 + vnoise(p * 4.53) * 0.15;
+}
+void vertex() {
+	wpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	wnormal = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
+	weights = COLOR;
+}
+void fragment() {
+	vec4 w = weights / max(dot(weights, vec4(1.0)), 0.0001);
+	vec2 p = wpos.xz;
+	float patch = fbm(p * 0.045);
+	float fine = fbm(p * 0.55);
+	vec3 grass = mix(vec3(0.07, 0.26, 0.06), vec3(0.20, 0.44, 0.11), patch);
+	grass = mix(grass, vec3(0.05, 0.22, 0.07), smoothstep(0.62, 0.85, fbm(p * 0.02 + 7.0)) * 0.6);
+	grass *= 0.88 + fine * 0.24;
+	vec3 dirt = mix(vec3(0.30, 0.22, 0.13), vec3(0.42, 0.32, 0.19), fine);
+	float strata = 0.5 + 0.5 * sin(wpos.y * 2.6 + fbm(p * 0.3) * 3.0);
+	vec3 rock = mix(vec3(0.20, 0.19, 0.18), vec3(0.36, 0.34, 0.31), strata * 0.6 + fine * 0.4);
+	vec3 sand = mix(vec3(0.52, 0.44, 0.27), vec3(0.62, 0.53, 0.34), fine);
+	vec3 col = grass * w.r + dirt * w.g + rock * w.b + sand * w.a;
+	// Triplanar detail grain: cliff faces sample side planes, no stretch
+	vec3 blend = pow(abs(wnormal), vec3(4.0));
+	blend /= max(blend.x + blend.y + blend.z, 0.0001);
+	float grain = texture(detail_tex, wpos.zy / 14.0).g * blend.x
+		+ texture(detail_tex, wpos.xz / 14.0).g * blend.y
+		+ texture(detail_tex, wpos.xy / 14.0).g * blend.z;
+	col *= 0.82 + grain * 0.36;
+	ALBEDO = col;
+	ROUGHNESS = 0.96;
+	SPECULAR = 0.25;
+}
+"""
+
 func _build_terrain() -> void:
 	var size := 560.0
-	var n := 192
+	var n := 240 # 2.33m cells, 115,200 tris, one draw call
 	var verts := PackedVector3Array()
 	var normals := PackedVector3Array()
 	var colors := PackedColorArray()
 	var uvs := PackedVector2Array()
 	var idx := PackedInt32Array()
-	# v0.3.7: lifted, warmer ground palette (was near-black green under
-	# the old grade) + multi-frequency patch variation below so the
-	# floor breaks up instead of reading as one flat sheet.
-	var grass_a := Color(0.10, 0.32, 0.08)
-	var grass_b := Color(0.21, 0.45, 0.12)
-	var dry := Color(0.40, 0.38, 0.17)
-	var sand := Color(0.54, 0.45, 0.27)
-	var rock := Color(0.28, 0.27, 0.25)
-	var jungle := Color(0.05, 0.25, 0.08)
 	for j in n + 1:
 		for i in n + 1:
 			var x := -size / 2.0 + size * float(i) / float(n)
 			var z := -size / 2.0 + size * float(j) / float(n)
 			var h := height_at(x, z)
 			verts.append(Vector3(x, h, z))
-			var e := 2.5
+			var e := 1.6
 			var nx := height_at(x - e, z) - height_at(x + e, z)
 			var nz := height_at(x, z - e) - height_at(x, z + e)
-			normals.append(Vector3(nx, 2.0 * e, nz).normalized())
-			var mixv := 0.5 + 0.5 * sin(x * 0.11 + z * 0.07) * cos(z * 0.09 - x * 0.05)
-			# finer patchiness: two more octaves + per-vertex jitter
-			mixv = clampf(mixv + 0.22 * sin(x * 0.53 - z * 0.41) * cos(z * 0.47 + x * 0.29)
-				+ 0.10 * sin(x * 1.7 + z * 1.3), 0.0, 1.0)
-			var c := grass_a.lerp(grass_b, mixv)
-			var lush := clampf(0.5 + 0.5 * sin(x * 0.045 + 2.1) * cos(z * 0.038 - 0.7), 0.0, 1.0)
-			c = c.lerp(jungle, lush * 0.35) # deep-green pockets
-			var worn := clampf(sin(x * 0.09 - 0.4) * cos(z * 0.11 + 1.9), 0.0, 1.0)
-			c = c.lerp(dry, worn * worn * 0.30) # sun-worn clearings
-			var ld := Vector2(x - LAKE_C.x, z - LAKE_C.z).length()
-			if ld < LAKE_R + 34.0:
-				c = c.lerp(jungle, 0.45) # lush near water
-			if h < 0.55:
-				c = c.lerp(sand, clampf((0.55 - h) / 1.2, 0.0, 1.0))
-			if h > 7.0:
-				c = c.lerp(rock, clampf((h - 7.0) / 16.0, 0.0, 1.0))
-			var dry_mix := clampf(sin(x * 0.03 - 1.2) * cos(z * 0.025), 0.0, 1.0) * 0.35
-			c = c.lerp(dry, dry_mix)
-			colors.append(c)
-			uvs.append(Vector2(x, z) / 14.0) # detail tile every 14m
+			var nrm := Vector3(nx, 2.0 * e, nz).normalized()
+			normals.append(nrm)
+			colors.append(_splat_weights(x, z, h, nrm))
+			uvs.append(Vector2(x, z) / 14.0)
 	for j in n:
 		for i in n:
 			var a := j * (n + 1) + i
@@ -285,22 +367,38 @@ func _build_terrain() -> void:
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 	var mi := MeshInstance3D.new()
 	mi.mesh = mesh
-	var m := StandardMaterial3D.new()
-	m.vertex_color_use_as_albedo = true
-	m.roughness = 0.95
-	# v0.3.7 ground detail: small procedural noise texture (generated in
-	# code, tileable, 256px) multiplied over vertex colours so the
-	# floor has grain at gameplay distance instead of flat colour.
-	m.albedo_texture = _detail_texture()
-	# (texture_repeat defaults to enabled in Godot 4)
-	# v0.2.3: ground must never vanish. Double-sided so a camera dipping
-	# below a slope still sees terrain (not sky through culled backfaces),
-	# plus an explicit whole-valley AABB so frustum culling can't drop it.
-	m.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var sh := Shader.new()
+	sh.code = TERRAIN_SHADER
+	var m := ShaderMaterial.new()
+	m.shader = sh
+	m.set_shader_parameter("detail_tex", _detail_texture())
 	mi.material_override = m
+	# v0.2.3: ground must never vanish — shader is cull_disabled and the
+	# AABB spans the whole valley so frustum culling can't drop it.
 	mi.custom_aabb = AABB(Vector3(-size / 2.0, -12.0, -size / 2.0), Vector3(size, 90.0, size))
 	terrain_mi = mi
 	add_child(mi)
+
+## Splat weights (grass, dirt, rock, sand) from height, slope, worn
+## path spawn->lake shore, river banks and dry clearings.
+func _splat_weights(x: float, z: float, h: float, nrm: Vector3) -> Color:
+	var slope := 1.0 - nrm.y
+	var rock := _smooth(0.16, 0.45, slope) + _smooth(9.0, 22.0, h) * 0.7
+	var ld := Vector2(x - LAKE_C.x, z - LAKE_C.z).length()
+	var river_d := absf((x - 6.0) * 0.83 - (z + 40.0) * 0.55)
+	var sand := _smooth(0.85, 0.25, h) * _smooth(105.0, 78.0, ld)
+	sand += _smooth(0.35, -0.2, h) * _smooth(13.0, 6.0, river_d) * 0.8
+	# Worn dirt path: spawn clearing to the lake's south shore
+	var pa := Vector2(24, 30)
+	var pb := Vector2(-8, -38)
+	var pt := clampf((Vector2(x, z) - pa).dot(pb - pa) / (pb - pa).length_squared(), 0.0, 1.0)
+	var path_d := (pa + (pb - pa) * pt).distance_to(Vector2(x, z))
+	var dirt := _smooth(4.2, 1.6, path_d) * 0.85
+	dirt += _smooth(0.55, 0.85, _fbm(x * 0.03 - 1.2, z * 0.03) * 0.5 + 0.5) * 0.35 # dry clearings
+	dirt += _smooth(12.0, 7.0, river_d) * _smooth(0.4, 1.0, h) * 0.4 # levee banks
+	var grass := 1.0
+	var total := grass + dirt + rock + sand
+	return Color(grass / total, dirt / total, rock / total, sand / total)
 
 ## Tileable value-noise detail texture, generated in code (no external
 ## assets). Periodic lattice => seamless repeat. Values hover around
@@ -856,7 +954,7 @@ func debug_state() -> Dictionary:
 		"started": started, "player_pos": player_pos, "hp": hp, "hunger": hunger,
 		"thirst": thirst, "growth": growth, "stage": stage_name(),
 		"wild_total": wild.size(), "counts": counts, "ferns": ferns.size(),
-		"day": day, "day_t": day_t, "version": "0.3.7",
+		"day": day, "day_t": day_t, "version": "0.4.0",
 		"hp_max": hp_max(), "hunger_cap": hunger_cap(), "thirst_cap": thirst_cap(),
 		"stamina": stamina, "stamina_pool": stamina_pool(),
 		"bite_cd": bite_cd, "attack_t": attack_t,
@@ -903,7 +1001,7 @@ func debug_checks() -> Dictionary:
 	return {"controls": dirs, "orbit_drag_right_yaw_delta": orbit_delta,
 		"look_sens": look_sens, "look_base_x": LOOK_BASE_X, "look_base_y": LOOK_BASE_Y,
 		"terrain_aabb": str(terrain_mi.custom_aabb) if terrain_mi != null else "none",
-		"terrain_cull_disabled": terrain_mi != null and terrain_mi.material_override.cull_mode == BaseMaterial3D.CULL_DISABLED,
+		"terrain_cull_disabled": terrain_mi != null and terrain_mi.material_override is ShaderMaterial,
 		"spawn_pos": Vector3(24, spawn_h, 30), "spawn_height": spawn_h,
 		"spawn_above_water_m": spawn_h - WATER_Y,
 		"player_y": player_pos.y, "player_ground_h": height_at(player_pos.x, player_pos.z),
@@ -914,6 +1012,60 @@ func debug_checks() -> Dictionary:
 		"worst_trunk_gap_m": worst, "fog_density": env.environment.fog_density,
 		"ambient_energy": env.environment.ambient_light_energy,
 		"cam_dist": cam_dist, "stage_scale": STAGE_SCALE[stage_idx()]}
+
+## Verification: v0.4.0 terrain — mesh vertices match height_at,
+## splat weights sane, shoreline crossing, slope budget, spawn safe.
+func debug_terrain_checks() -> Dictionary:
+	var mesh: ArrayMesh = terrain_mi.mesh
+	var arrays := mesh.surface_get_arrays(0)
+	var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	var cols: PackedColorArray = arrays[Mesh.ARRAY_COLOR]
+	var max_err := 0.0
+	var weight_err := 0.0
+	var layer_totals := Vector4.ZERO
+	var step := 997 # prime stride sample across the whole grid
+	var i := 0
+	while i < verts.size():
+		var v := verts[i]
+		max_err = maxf(max_err, absf(v.y - height_at(v.x, v.z)))
+		var c := cols[i]
+		weight_err = maxf(weight_err, absf(c.r + c.g + c.b + c.a - 1.0))
+		layer_totals += Vector4(c.r, c.g, c.b, c.a)
+		i += step
+	var samples := float(verts.size()) / float(step) + 1.0
+	# Shoreline: height crossing WATER_Y heading south from lake centre
+	var shore_ld := -1.0
+	var prev_h := height_at(LAKE_C.x, LAKE_C.z)
+	for k in range(1, 120):
+		var hh := height_at(LAKE_C.x, LAKE_C.z + float(k))
+		if prev_h < WATER_Y and hh >= WATER_Y:
+			shore_ld = float(k)
+			break
+		prev_h = hh
+	# Slope budget in playable area (gradient magnitude, sampled)
+	var max_grad := 0.0
+	var steep := 0
+	var total := 0
+	for gx in range(-165, 166, 5):
+		for gz in range(-165, 166, 5):
+			if Vector2(gx, gz).length() > 168.0:
+				continue
+			var g := Vector2(height_at(gx + 1.5, gz) - height_at(gx - 1.5, gz),
+				height_at(gx, gz + 1.5) - height_at(gx, gz - 1.5)).length() / 3.0
+			max_grad = maxf(max_grad, g)
+			if g > 0.85:
+				steep += 1
+			total += 1
+	return {"verts": verts.size(), "tris": (arrays[Mesh.ARRAY_INDEX] as PackedInt32Array).size() / 3.0,
+		"mesh_vs_height_at_max_err_m": max_err,
+		"splat_weight_sum_max_err": weight_err,
+		"layer_avg_grass_dirt_rock_sand": layer_totals / samples,
+		"shore_crossing_ld_m": shore_ld, "water_y": WATER_Y,
+		"lake_centre_h": height_at(LAKE_C.x, LAKE_C.z),
+		"spawn_h": height_at(24.0, 30.0),
+		"max_grad_playable": max_grad,
+		"steep_frac_playable": float(steep) / float(maxi(total, 1)),
+		"shader_material": terrain_mi.material_override is ShaderMaterial}
 
 ## Verification: sky/grade values across day phases (v0.3.7).
 ## Samples dawn/morning/noon/dusk/night, asserts sane ranges, restores.

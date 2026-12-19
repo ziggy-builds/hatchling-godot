@@ -8,9 +8,33 @@ You are a young Parasaurolophus in a misty valley: eat ferns to grow through 4 s
 Utahraptors hunt at dusk. Triceratops herds graze and flee; Compsognathus zigzag away.
 4-minute day/night cycle with dawn gold, dusk orange, and moonlit nights.
 
-Version: v0.3.7
+Version: v0.4.0
 
 ## Changelog
+- v0.4.0 (2026-12-19, Cat: "Work on the terrain using github for
+  useful tools"): GitHub terrain candidates evaluated against the
+  Godot 4.8 + web export + GL Compatibility gate. Terrain3D v1.1.0
+  (TokisanGames, MIT) and TerraBrush (spimort, MIT) are C++
+  GDExtensions whose web builds are explicitly experimental and need
+  thread/template matching — rejected for the phone Pages build.
+  HTerrain (Zylann, MIT) is pure GDScript and web-safe in principle,
+  but editor/heightmap-data-centric; adopting it would replace the
+  analytic height_at() that placement/camera/AI sample. Adopted
+  instead: the pure-GDScript splat-shader approach (cf. MIT
+  godot-mobile-terrain-editor), shader written for this project.
+  Terrain: deterministic value-noise fbm valley floor, ridged-noise
+  foothills with terracing toward the rim, profiled lake basin with
+  beach shelf crossing the waterline at ~63m, leveed river channel,
+  flattened spawn clearing; height_at() remains single source of
+  truth. Surface: 4-layer splat (grass/dirt-path/rock/sand) in vertex
+  colours by height+slope+path distance, shader blends procedural
+  layer colours (patch/fine noise, rock strata) with triplanar
+  detail grain so cliffs don't stretch; worn dirt path spawn->shore.
+  Mesh 240x240 grid = 115,200 tris, 1 draw call (was 192 / 73,728).
+  Verified via debug_terrain_checks: mesh vs height_at max err
+  ~7e-6 m, splat weights sum to 1 (8-bit colour quantisation),
+  shore crossing 63m, spawn h 1.35, max playable gradient 0.70,
+  0% steep samples, trees 0 floating, full MCP suite zero errors.
 - v0.3.7 (2026-12-19, Cat: "Fix issues found" — sky/grade pass from his
   09:53 landscape screenshot): dark teal sky + pale blob + flat dark
   ground + cyan lake + pale player + lollipop trees. Root causes were
