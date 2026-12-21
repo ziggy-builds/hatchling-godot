@@ -189,6 +189,21 @@ unfinished; hex-detiling, ~85MiB atlas) remain poor fits. Adopted:
 none — standard body-space triplanar detail pattern, original
 procedural bake. Model credits above unchanged.
 
+## Toon shading + stylized sky (v0.9.0)
+
+No third-party code or assets are shipped; patterns only.
+FlexibleToonShaderGD (CaptainProton42, MIT, Copyright (c) 2021
+John Wigg, https://github.com/CaptainProton42/FlexibleToonShaderGD)
+— its light() banding pattern (cuts/wrap/attenuation/rim/stepped
+specular) informed the toon light() merged into the hide and
+terrain shaders here; shader code is original. GDQuest
+godot-4-stylized-sky (https://github.com/gdquest-demos/godot-4-stylized-sky)
+— demo source code MIT (Copyright (c) 2023-present GDQuest), art
+assets CC-BY-NC-SA 4.0; the gradient/sun/cloud sky pattern was
+followed with a fully procedural original shader (fbm clouds,
+hash stars, no textures), so no CC-BY-NC-SA assets ship.
+Environment MultiMesh banding uses Godot's built-in DIFFUSE_TOON.
+
 ## Everything else
 
 World, terrain, vegetation, code and audio-free systems are original

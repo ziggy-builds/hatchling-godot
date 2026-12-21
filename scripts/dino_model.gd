@@ -263,6 +263,29 @@ void fragment() {
 	NORMAL = normalize(abs(det) * NORMAL - bump_strength * dist_fade * detail_k * grad);
 	EMISSION = vec3(0.85, 0.25, 0.12) * flash;
 }
+// v0.9.0 toon banding (direction A, Cat pick): stepped diffuse in
+// light() following the FlexibleToonShaderGD pattern (MIT, see
+// CREDITS.md) — cuts/wrap/attenuation/rim — merged with the hide
+// albedo above so pattern/faces stay, light goes clean-banded.
+// Soft band edges (smoothstep across each cut) avoid aliasing
+// shimmer at phone size; shadow floor keeps form in shade.
+void light() {
+	float atten = ATTENUATION;
+	float x = clamp(dot(NORMAL, LIGHT) * 0.5 + 0.62, 0.0, 1.0); // wrap
+	float cuts = 3.0;
+	float s = x * cuts;
+	float band = (floor(s) + smoothstep(0.32, 0.68, fract(s))) / cuts;
+	band = mix(0.30, 1.0, clamp(band, 0.0, 1.0)); // iter1: shade side was near-black
+	band *= mix(0.30, 1.0, atten); // cast shadow still reads
+	DIFFUSE_LIGHT += ALBEDO * LIGHT_COLOR * band / PI;
+	// Stepped specular: one clean highlight, no PBR smear.
+	vec3 h = normalize(LIGHT + VIEW);
+	float spec = step(0.86, pow(max(dot(NORMAL, h), 0.0), 42.0)) * atten;
+	SPECULAR_LIGHT += spec * 0.10 * LIGHT_COLOR / PI;
+	// Sky rim on the lit side: separates dino from foliage.
+	float rim = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 3.0);
+	DIFFUSE_LIGHT += ALBEDO * rim * 0.30 * x * LIGHT_COLOR / PI;
+}
 """
 
 ## Per-species surfacing: body metrics (adult metres, species.gd),
@@ -557,6 +580,7 @@ static func _attach_face(skeleton: Skeleton3D, species: String) -> Dictionary:
 		var m := StandardMaterial3D.new()
 		m.vertex_color_use_as_albedo = true
 		m.roughness = 0.82
+		m.diffuse_mode = BaseMaterial3D.DIFFUSE_TOON # v0.9.0 banded like skin
 		_face_mats = {"glossy": g, "matte": m}
 	var built := _build_face(species)
 	var attach := BoneAttachment3D.new()

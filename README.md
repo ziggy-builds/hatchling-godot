@@ -11,9 +11,26 @@ watch the tree line — wild raptors hunt at dusk, trike herds defend their own,
 compys zigzag away, and your own kind (herd/flock/pack) stays close.
 4-minute day/night cycle with dawn gold, dusk orange, and moonlit nights.
 
-Version: v0.8.0
+Version: v0.9.0
 
 ## Changelog
+- v0.9.0 (2026-12-21, Cat pick "Build direction A" from GitHub
+  research): 2.5D vivid-clean pass. Toon banding merged into the
+  dino hide shader (3 cuts, wrap, shadow attenuation, stepped
+  specular, sky rim — FlexibleToonShaderGD light() pattern, MIT,
+  CREDITS.md) and terrain shader (4 cuts, gentler); built-in
+  DIFFUSE_TOON on Blender MultiMesh env / tufts / mountains / face
+  matte. Vivid grade: saturation 1.16->1.22, contrast 1.05->1.08,
+  brightness 1.02, ambient 0.62->0.60, sun key 1.15->1.25, richer
+  grass/sky/mountain palette, fog_sky_affect 0.12 so fog stops
+  flattening the sky. Stylized sky shader replaces
+  ProceduralSkyMaterial: vivid gradient, sun disc+glow from
+  LIGHT0, procedural fbm clouds with sun-side shading, night
+  stars (GDQuest stylized-sky pattern, MIT code; no CC-BY-NC-SA
+  assets), driven by day/night keyframes. Render-iterated at
+  915x412 under Xvfb (devtests/shots/hatch90-{noon,dino-close,
+  dusk,night,sky}.png): shader-compile ATTENUATION fix, neon
+  grass and fog-washed sky caught and fixed. Phone verdict Cat's.
 - v0.8.0 (2026-12-19, Cat uploads: "Use these files to enhance the
   game"): Carnotaurus + Omniraptor integrated from Cat's Dino
   Survival scaffold (README + generate_theropod.py bpy generator +

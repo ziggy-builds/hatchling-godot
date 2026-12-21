@@ -1,5 +1,14 @@
 extends Node3D
-## HATCHLING — Godot 3D (v0.8.0).
+## HATCHLING — Godot 3D (v0.9.0).
+## v0.9.0 (Cat pick "Build direction A" from GitHub research):
+## 2.5D vivid-clean pass — toon banding merged into the dino hide
+## shader + terrain shader (FlexibleToonShaderGD light() pattern,
+## MIT) and DIFFUSE_TOON on environment MultiMesh materials;
+## vivid grade (saturation/contrast up, ambient down so bands
+## read, richer grass/sky palette); original stylized sky shader
+## (gradient + sun disc/glow + procedural fbm clouds + stars,
+## GDQuest stylized-sky pattern, MIT code / no CC-BY-NC-SA assets)
+## driven by the day/night keyframes. debug_grade_checks extended.
 ## v0.8.0 (Cat uploads: "Use these files to enhance the game"):
 ## Carnotaurus + Omniraptor from his Dino Survival scaffold
 ## (generate_theropod.py bpy generator + rigged GLBs, Idle only;
@@ -204,7 +213,9 @@ var look_sens := 1.0
 # World
 var sun: DirectionalLight3D
 var env: WorldEnvironment
-var sky_mat: ProceduralSkyMaterial
+var sky_mat: ShaderMaterial # v0.9.0 stylized sky shader
+var sky_top_col := Color(0.10, 0.38, 0.85)
+var sky_horizon_col := Color(0.62, 0.80, 0.92)
 var ferns: Array = [] # {pos:Vector3, amount:float, idx:int}
 var fern_mms: Array = [] # v0.7.4 two edible-fern variant MultiMeshes
 var wild: Array = [] # dino dicts
@@ -476,6 +487,76 @@ func _show_toast(s: String) -> void:
 	toast_t = 3.2
 
 # ---------------------------------------------------------------- environment
+## v0.9.0 stylized sky (see _build_environment). Compatibility-safe:
+## no half-res pass, no textures — value-noise fbm clouds projected
+## on a plane, hash stars, sun from LIGHT0_DIRECTION so the disc
+## tracks the DirectionalLight through dawn/noon/dusk for free.
+const SKY_SHADER := """
+shader_type sky;
+uniform vec4 top_color : source_color = vec4(0.10, 0.38, 0.85, 1.0);
+uniform vec4 horizon_color : source_color = vec4(0.62, 0.80, 0.92, 1.0);
+uniform vec4 ground_color : source_color = vec4(0.16, 0.24, 0.14, 1.0);
+uniform vec4 sun_color : source_color = vec4(1.0, 0.95, 0.82, 1.0);
+uniform vec4 cloud_color : source_color = vec4(1.0, 1.0, 1.0, 1.0);
+uniform vec4 cloud_shadow : source_color = vec4(0.62, 0.70, 0.84, 1.0);
+uniform float cloud_amount = 0.45;
+uniform float stars_amount = 0.0;
+float hash12(vec2 p) {
+	vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+	p3 += dot(p3, p3.yzx + 33.33);
+	return fract((p3.x + p3.y) * p3.z);
+}
+float vnoise(vec2 p) {
+	vec2 i = floor(p); vec2 f = fract(p);
+	vec2 u = f * f * (3.0 - 2.0 * f);
+	return mix(mix(hash12(i), hash12(i + vec2(1, 0)), u.x),
+		mix(hash12(i + vec2(0, 1)), hash12(i + vec2(1, 1)), u.x), u.y);
+}
+float fbm(vec2 p) {
+	return vnoise(p) * 0.50 + vnoise(p * 2.13) * 0.28
+		+ vnoise(p * 4.41) * 0.15 + vnoise(p * 8.7) * 0.07;
+}
+void sky() {
+	vec3 dir = EYEDIR;
+	float h = dir.y;
+	// Vivid gradient: saturated top, pale horizon band.
+	vec3 col = mix(horizon_color.rgb, top_color.rgb,
+		pow(clamp(h, 0.0, 1.0), 0.55));
+	col = mix(col, ground_color.rgb, smoothstep(0.02, -0.18, h));
+	// Sun disc + warm glow (LIGHT0 = the game sun).
+	float sun_d = dot(dir, LIGHT0_DIRECTION);
+	float disc = smoothstep(0.9993, 0.9997, sun_d);
+	float glow = pow(clamp(sun_d, 0.0, 1.0), 90.0) * 0.55
+		+ pow(clamp(sun_d, 0.0, 1.0), 8.0) * 0.16;
+	col += sun_color.rgb * glow;
+	// Stylized clouds: fbm on a projected plane, flat-bottomed
+	// threshold, shadow sample offset toward the sun azimuth.
+	if (h > 0.015) {
+		vec2 cp = dir.xz / (h + 0.18) * 1.35 + vec2(TIME * 0.006, TIME * 0.002);
+		float shape = fbm(cp);
+		float cover = smoothstep(1.0 - cloud_amount - 0.16,
+			1.0 - cloud_amount + 0.10, shape);
+		float shade = fbm(cp + LIGHT0_DIRECTION.xz * 0.35);
+		vec3 cloud = mix(cloud_shadow.rgb, cloud_color.rgb,
+			clamp(0.35 + (shape - shade) * 2.2, 0.0, 1.0));
+		cloud += sun_color.rgb * glow * 0.35; // dusk-lit cloud edges
+		float horizon_fade = smoothstep(0.015, 0.16, h);
+		col = mix(col, cloud, cover * horizon_fade * 0.92);
+	}
+	col += sun_color.rgb * disc * 1.6;
+	// Night stars: hashed cells on the dome, above horizon only.
+	if (stars_amount > 0.01 && h > 0.03) {
+		vec3 sp = dir * 160.0;
+		vec3 cell = floor(sp);
+		float star = step(0.9985, hash12(cell.xy + cell.z * 17.0));
+		float tw = 0.7 + 0.3 * sin(TIME * 2.0 + hash12(cell.xz) * 40.0);
+		col += vec3(0.9, 0.95, 1.0) * star * tw * stars_amount
+			* smoothstep(0.03, 0.25, h);
+	}
+	COLOR = col;
+}
+"""
+
 func _build_environment() -> void:
 	sun = DirectionalLight3D.new()
 	sun.shadow_enabled = true
@@ -486,38 +567,40 @@ func _build_environment() -> void:
 	sun.shadow_bias = 0.06
 	sun.light_energy = 1.25
 	add_child(sun)
-	sky_mat = ProceduralSkyMaterial.new()
-	# v0.3.7 sky/grade pass (Cat screenshot 09:53: dark teal sky, pale
-	# blob top-centre, murky valley). Noon values were already active at
-	# 09:53 (day_amt=1) — the murk was the colours themselves: deep sky
-	# top + teal fog + 0.42 ambient + saturation 1.32. Sky is now a
-	# brighter blue with a soft pale horizon, sun disc tightened
-	# (sun_angle_max 24 -> 9, curve flattened) so it reads as a sun,
-	# not a pale shape smeared across the sky.
-	sky_mat.sky_top_color = Color(0.16, 0.42, 0.78)
-	sky_mat.sky_horizon_color = Color(0.55, 0.72, 0.86)
-	sky_mat.ground_bottom_color = Color(0.14, 0.20, 0.12)
-	sky_mat.ground_horizon_color = Color(0.38, 0.50, 0.40)
-	sky_mat.sun_angle_max = 9.0
-	sky_mat.sun_curve = 0.06
+	# v0.9.0 stylized sky shader replaces ProceduralSkyMaterial:
+	# vivid gradient, crisp sun disc + glow from LIGHT0, procedural
+	# fbm clouds with sun-side shading, night stars. Original shader
+	# following the GDQuest stylized-sky pattern (MIT code; their
+	# art assets are CC-BY-NC-SA and are NOT used — clouds/stars are
+	# procedural here). _update_sun drives the colour uniforms from
+	# the same day/night keyframes as before.
+	var sky_shader := Shader.new()
+	sky_shader.code = SKY_SHADER
+	sky_mat = ShaderMaterial.new()
+	sky_mat.shader = sky_shader
 	var sky := Sky.new()
 	sky.sky_material = sky_mat
 	var e := Environment.new()
 	e.background_mode = Environment.BG_SKY
 	e.sky = sky
 	e.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-	e.ambient_light_energy = 0.62
+	e.ambient_light_energy = 0.60 # v0.9.0 lower than 0.62: bands need contrast, dino shade side not black
 	e.fog_enabled = true
 	e.fog_light_color = Color(0.55, 0.68, 0.76)
 	e.fog_density = 0.00055
+	e.fog_sky_affect = 0.12 # v0.9.0: fog must not flatten stylized sky/clouds
 	e.tonemap_mode = Environment.TONE_MAPPER_FILMIC
 	e.adjustment_enabled = true
 	# v0.3.7: brightness 0.94->1.0, contrast 1.12->1.05, saturation
 	# 1.32->1.16 — the old grade crushed greens to near-black and pushed
 	# sky/water into teal/cyan. Still saturated enough to read lush.
-	e.adjustment_brightness = 1.0
-	e.adjustment_contrast = 1.05
-	e.adjustment_saturation = 1.16
+	# v0.9.0 vivid grade: saturation/contrast up from v0.3.7's
+	# backed-off values — safe now because ambient is lower, sky
+	# palette is cleaner blue (not teal) and toon banding holds
+	# form. Judged on render lineup; phone verdict is Cat's.
+	e.adjustment_brightness = 1.02
+	e.adjustment_contrast = 1.08
+	e.adjustment_saturation = 1.22 # iter1: 1.28 neon grass
 	e.glow_enabled = false
 	env = WorldEnvironment.new()
 	env.environment = e
@@ -562,12 +645,12 @@ void fragment() {
 	vec2 p = wpos.xz;
 	float patch = fbm(p * 0.045);
 	float fine = fbm(p * 0.55);
-	vec3 grass = mix(vec3(0.07, 0.26, 0.06), vec3(0.20, 0.44, 0.11), patch);
-	grass = mix(grass, vec3(0.05, 0.22, 0.07), smoothstep(0.62, 0.85, fbm(p * 0.02 + 7.0)) * 0.6);
+	vec3 grass = mix(vec3(0.05, 0.25, 0.05), vec3(0.13, 0.43, 0.09), patch); // v0.9.0 vivid (iter2: iter1 too dark)
+	grass = mix(grass, vec3(0.04, 0.22, 0.06), smoothstep(0.62, 0.85, fbm(p * 0.02 + 7.0)) * 0.6);
 	grass *= 0.88 + fine * 0.24;
 	vec3 dirt = mix(vec3(0.30, 0.22, 0.13), vec3(0.42, 0.32, 0.19), fine);
 	float strata = 0.5 + 0.5 * sin(wpos.y * 2.6 + fbm(p * 0.3) * 3.0);
-	vec3 rock = mix(vec3(0.20, 0.19, 0.18), vec3(0.36, 0.34, 0.31), strata * 0.6 + fine * 0.4);
+	vec3 rock = mix(vec3(0.22, 0.23, 0.25), vec3(0.42, 0.43, 0.44), strata * 0.6 + fine * 0.4); // v0.9.0 blue-grey, not mud
 	// v0.4.1 shoreline grading: dry sand above, a darker wet band
 	// hugging the waterline, olive-brown lakebed below. Height-driven
 	// so lake and river banks grade identically with no hard edge.
@@ -589,6 +672,21 @@ void fragment() {
 	// Wet sand sheens a little; everything else stays matte.
 	ROUGHNESS = mix(0.96, 0.52, w.a * wet);
 	SPECULAR = mix(0.25, 0.55, w.a * wet);
+}
+// v0.9.0 toon banding, gentler than skin (4 cuts, higher floor):
+// ground form stays readable, hills shade in clean steps.
+void light() {
+	float atten = ATTENUATION;
+	float x = clamp(dot(NORMAL, LIGHT) * 0.5 + 0.60, 0.0, 1.0);
+	float cuts = 4.0;
+	float s = x * cuts;
+	float band = (floor(s) + smoothstep(0.30, 0.70, fract(s))) / cuts;
+	band = mix(0.24, 1.0, clamp(band, 0.0, 1.0));
+	band *= mix(0.38, 1.0, atten);
+	DIFFUSE_LIGHT += ALBEDO * LIGHT_COLOR * band / PI;
+	vec3 h = normalize(LIGHT + VIEW);
+	float spec = step(0.90, pow(max(dot(NORMAL, h), 0.0), 36.0)) * atten;
+	SPECULAR_LIGHT += spec * (1.0 - ROUGHNESS) * 0.35 * LIGHT_COLOR / PI;
 }
 """
 
@@ -991,6 +1089,11 @@ func _build_vegetation() -> void:
 	blender_mat.vertex_color_use_as_albedo = true
 	blender_mat.albedo_color = Color(1, 1, 1)
 	blender_mat.roughness = 0.92
+	# v0.9.0: built-in toon diffuse = clean banded light on all
+	# Blender MultiMesh env (trees/rocks/ferns/bushes), zero shader
+	# risk to instancing/instance colours.
+	blender_mat.diffuse_mode = BaseMaterial3D.DIFFUSE_TOON
+	blender_mat.specular_mode = BaseMaterial3D.SPECULAR_TOON
 	blender_mat.cull_mode = BaseMaterial3D.CULL_DISABLED # ribbon fronds
 	# --- Trees: all 300 Blender variants, habitat-distributed ---
 	var tree_t: Array = [[], [], [], [], [], [], []]
@@ -1086,6 +1189,7 @@ func _build_vegetation() -> void:
 	tuft_mat.albedo_color = Color(1, 1, 1)
 	tuft_mat.vertex_color_use_as_albedo = true
 	tuft_mat.roughness = 0.95
+	tuft_mat.diffuse_mode = BaseMaterial3D.DIFFUSE_TOON # v0.9.0
 	var tuft_t: Array = []
 	var tuft_c: Array = []
 	for i in 2600: # v0.3.7 denser cover; v0.4.2 deeper/desaturated, varied
@@ -1106,7 +1210,7 @@ func _build_vegetation() -> void:
 			Vector3(s * rng.randf_range(0.8, 1.25), sy, s * rng.randf_range(0.8, 1.25))),
 			p + Vector3(0, 0.4 * sy, 0)))
 		var g := rng.randf()
-		tuft_c.append(Color(0.06 + g * 0.08, 0.19 + g * 0.13, 0.05 + g * 0.04))
+		tuft_c.append(Color(0.04 + g * 0.07, 0.20 + g * 0.13, 0.04 + g * 0.04)) # v0.9.0 vivid
 	var tufts := _multimesh(tuft_mesh, tuft_mat, tuft_t, tuft_c, 95.0, false)
 	tufts.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	# --- Rocks: 5 Blender variants replacing procedural spheres ---
@@ -1155,11 +1259,13 @@ func _fern_transform(i: int) -> void:
 
 func _build_mountains() -> void:
 	var mtn_mat := StandardMaterial3D.new()
-	mtn_mat.albedo_color = Color(0.17, 0.29, 0.23)
+	mtn_mat.albedo_color = Color(0.13, 0.34, 0.27) # v0.9.0 vivid teal-green
 	mtn_mat.roughness = 1.0
+	mtn_mat.diffuse_mode = BaseMaterial3D.DIFFUSE_TOON
 	var snow_mat := StandardMaterial3D.new()
-	snow_mat.albedo_color = Color(0.88, 0.92, 0.95)
+	snow_mat.albedo_color = Color(0.92, 0.96, 1.0)
 	snow_mat.roughness = 0.7
+	snow_mat.diffuse_mode = BaseMaterial3D.DIFFUSE_TOON
 	for i in 30:
 		var a := TAU * float(i) / 30.0 + rng.randf_range(-0.06, 0.06)
 		var r := rng.randf_range(300, 400)
@@ -2327,7 +2433,7 @@ func debug_state() -> Dictionary:
 		"started": started, "player_pos": player_pos, "hp": hp, "hunger": hunger,
 		"thirst": thirst, "growth": growth, "stage": stage_name(),
 		"wild_total": wild.size(), "counts": counts, "ferns": ferns.size(),
-		"day": day, "day_t": day_t, "version": "0.8.0",
+		"day": day, "day_t": day_t, "version": "0.9.0",
 		"player_species": player_species, "selected_species": selected_species,
 		"diet": P()["diet"], "meats": meats.size(),
 		"hp_max": hp_max(), "hunger_cap": hunger_cap(), "thirst_cap": thirst_cap(),
@@ -2846,7 +2952,8 @@ func debug_grade_checks() -> Dictionary:
 		var e := env.environment
 		phases[pair[0]] = {
 			"day_t": day_t,
-			"sky_top": sky_mat.sky_top_color, "sky_horizon": sky_mat.sky_horizon_color,
+			"sky_top": sky_top_col, "sky_horizon": sky_horizon_col,
+			"stars": sky_mat.get_shader_parameter("stars_amount"),
 			"fog_color": e.fog_light_color, "fog_density": e.fog_density,
 			"ambient": e.ambient_light_energy, "sun_energy": sun.light_energy,
 			"water": water_mat.get_shader_parameter("deep_color"),
@@ -2858,7 +2965,7 @@ func debug_grade_checks() -> Dictionary:
 	var nt: Dictionary = phases["night"]
 	var dk: Dictionary = phases["dusk"]
 	sane = sane and (m["sky_top"] as Color).b > 0.6 and (m["sky_top"] as Color).g > 0.3
-	sane = sane and float(m["ambient"]) >= 0.55 and float(n["ambient"]) >= 0.55
+	sane = sane and float(m["ambient"]) >= 0.58 and float(n["ambient"]) >= 0.58 # v0.9.0 ambient 0.60 max
 	sane = sane and float(m["fog_density"]) <= 0.0008
 	sane = sane and (m["fog_color"] as Color).b >= (m["fog_color"] as Color).g
 	sane = sane and (nt["sky_top"] as Color).b < 0.25 and float(nt["ambient"]) < 0.4
@@ -2872,8 +2979,15 @@ func debug_grade_checks() -> Dictionary:
 	sane = sane and (n["water"] as Color).a >= 0.8
 	day_t = saved_t
 	_update_sun()
+	# v0.9.0: vivid grade + stylized sky + toon wiring asserts.
+	sane = sane and env.environment.adjustment_saturation >= 1.20
+	sane = sane and env.environment.adjustment_contrast >= 1.06
+	sane = sane and sky_mat != null and sky_mat.shader != null
+	sane = sane and float(nt["stars"]) > 0.5 and float(n["stars"]) < 0.05
+	sane = sane and (n["sky_top"] as Color).b > 0.8 # vivid noon blue
 	return {"phases": phases, "sane": sane,
-		"sun_angle_max": sky_mat.sun_angle_max, "sun_curve": sky_mat.sun_curve,
+		"sky_shader": sky_mat != null and sky_mat.shader != null,
+		"cloud_amount": sky_mat.get_shader_parameter("cloud_amount"),
 		"saturation": env.environment.adjustment_saturation,
 		"brightness": env.environment.adjustment_brightness,
 		"contrast": env.environment.adjustment_contrast}
@@ -4911,21 +5025,35 @@ func _update_sun() -> void:
 	sun.rotation = Vector3(-maxf(elev, -0.25) * 1.15 - 0.12, azim, 0.35)
 	var day_amt := clampf(elev * 1.6, 0.0, 1.0)
 	var dusk_amt := clampf(1.0 - absf(elev) * 2.6, 0.0, 1.0) * (1.0 if elev > -0.12 else 0.25)
-	sun.light_energy = lerpf(0.16, 1.15, day_amt)
+	sun.light_energy = lerpf(0.16, 1.25, day_amt) # v0.9.0 punchier key for toon bands
 	# v0.4.2: dusk was orange-brown murk (Cat 18:24 shot) — gentler
 	# warm lerps so greens/blues keep separation at golden hour.
 	sun.light_color = Color(0.55, 0.65, 0.95).lerp(Color(1.0, 0.97, 0.90), day_amt).lerp(Color(1.0, 0.64, 0.40), dusk_amt * 0.45)
-	sky_mat.sky_top_color = Color(0.02, 0.04, 0.12).lerp(Color(0.16, 0.42, 0.78), day_amt).lerp(Color(0.30, 0.26, 0.46), dusk_amt * 0.35)
-	sky_mat.sky_horizon_color = Color(0.07, 0.10, 0.20).lerp(Color(0.55, 0.72, 0.86), day_amt).lerp(Color(0.92, 0.56, 0.34), dusk_amt * 0.55)
-	sky_mat.ground_horizon_color = sky_mat.sky_horizon_color.darkened(0.25)
+	# v0.9.0 vivid sky palette: deeper saturated noon blue, pale
+	# horizon, warm dusk kept blue-retaining (v0.4.2 lesson).
+	sky_top_col = Color(0.015, 0.03, 0.10).lerp(Color(0.10, 0.38, 0.85), day_amt).lerp(Color(0.26, 0.24, 0.50), dusk_amt * 0.35)
+	sky_horizon_col = Color(0.06, 0.09, 0.18).lerp(Color(0.62, 0.80, 0.92), day_amt).lerp(Color(0.96, 0.52, 0.28), dusk_amt * 0.80)
+	if sky_mat != null:
+		sky_mat.set_shader_parameter("top_color", sky_top_col)
+		sky_mat.set_shader_parameter("horizon_color", sky_horizon_col)
+		sky_mat.set_shader_parameter("ground_color",
+			Color(0.05, 0.08, 0.06).lerp(Color(0.16, 0.26, 0.15), day_amt))
+		sky_mat.set_shader_parameter("sun_color", sun.light_color)
+		sky_mat.set_shader_parameter("cloud_color",
+			Color(0.16, 0.20, 0.32).lerp(Color(1.02, 1.0, 0.98), day_amt).lerp(Color(1.0, 0.72, 0.55), dusk_amt * 0.5))
+		sky_mat.set_shader_parameter("cloud_shadow",
+			Color(0.08, 0.11, 0.20).lerp(Color(0.58, 0.68, 0.84), day_amt).lerp(Color(0.55, 0.42, 0.52), dusk_amt * 0.45))
+		sky_mat.set_shader_parameter("cloud_amount", 0.42)
+		sky_mat.set_shader_parameter("stars_amount",
+			clampf(1.0 - day_amt * 2.2, 0.0, 1.0) * (1.0 - dusk_amt * 0.7))
 	var e := env.environment
 	# Fog harmonised with the horizon (v0.3.7: was lerped toward teal
 	# 0.32/0.50/0.56, which walled the valley in dark teal).
-	e.fog_light_color = sky_mat.sky_horizon_color.lerp(Color(0.52, 0.66, 0.78), 0.22 + dusk_amt * 0.28)
+	e.fog_light_color = sky_horizon_col.lerp(Color(0.52, 0.66, 0.78), 0.30 + dusk_amt * 0.45) # v0.9.0 stronger dusk sky needs stronger blue pull (fog stays blue>=red)
 	# v0.2.0 noon fog 0.0034 white-outed the valley at gameplay range;
 	# 0.0011 leaves the floor clear and only hazes the mountain ring.
 	e.fog_density = lerpf(0.0016, 0.00055, day_amt) + dusk_amt * 0.00035
-	e.ambient_light_energy = lerpf(0.30, 0.62, day_amt)
+	e.ambient_light_energy = lerpf(0.28, 0.60, day_amt) + dusk_amt * 0.08 # v0.9.0 toon contrast + dusk lift
 	# Cool fill at dusk: sky ambient alone turned everything orange.
 	e.ambient_light_color = Color(0.45, 0.56, 0.72)
 	e.ambient_light_sky_contribution = 1.0 - dusk_amt * 0.38
@@ -4942,7 +5070,7 @@ func _update_sun() -> void:
 		water_mat.set_shader_parameter("deep_color", deep)
 		water_mat.set_shader_parameter("shallow_color", shallow)
 		water_mat.set_shader_parameter("sky_color",
-			sky_mat.sky_horizon_color.lerp(Color(0.26, 0.48, 0.70), 0.45 + dusk_amt * 0.28))
+			sky_horizon_col.lerp(Color(0.26, 0.48, 0.70), 0.45 + dusk_amt * 0.28))
 
 ## v0.5.5 (Cat: "Fix the camera closer to the dinosaur position it at
 ## the tip of the tail a little over head height"): camera anchor is
